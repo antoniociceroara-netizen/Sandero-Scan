@@ -635,7 +635,7 @@ public final class ObdParserTest {
 
         // UCH B90: identificacao, atuadores e configuracoes reversiveis.
         String uchIdent = "6180" + "0000000000" + "08"
-                + "303031" + "0000000000" + "0522" + "0500" + "00000000";
+                + "303031" + "0000000000" + "0522" + "0500" + "000000000000";
         UchCatalog.Identification uch =
                 UchCatalog.parseIdentification(uchIdent);
         check(uch != null && uch.matches() && uch.diagVersion == 8,
@@ -960,13 +960,13 @@ public final class ObdParserTest {
                 "cabecalhos KWP 827AF1 e ISO 686AF1");
         check(java.util.Arrays.equals(
                         ElmTransport.v42TransportOrder(""),
-                        new String[]{"KWP_SLOW_DYN", "KWP_FAST_DYN",
+                        new String[]{"KWP_FAST_DYN", "KWP_SLOW_DYN",
                                 "CAN"})
                 && java.util.Arrays.equals(
                         ElmTransport.v42TransportOrder("KWP_FAST_82", true),
                         new String[]{"KWP_FAST_DYN", "KWP_SLOW_DYN",
                                 "CAN"}),
-                "ordem V42 slow PyRen, fast DDT, CAN fallback");
+                "ordem V42 fast DDT, slow PyRen, CAN fallback");
         check(ElmTransport.isCanError("CAN ERROR")
                 && ElmTransport.isBusInitOk("BUS INIT: OK")
                 && !ElmTransport.isBusInitOk("?")
@@ -1105,8 +1105,8 @@ public final class ObdParserTest {
                         ElmTransport.spacedAtCommand("ATIIA26"))
                 && "AT IIA 7A".equals(
                         ElmTransport.spacedAtCommand("ATIIA7A"))
-                && "AT SH 81 26 F1".equals(
-                        ElmTransport.spacedAtCommand("ATSH8126F1"))
+                && "AT SH 82 26 F1".equals(
+                        ElmTransport.spacedAtCommand("ATSH8226F1"))
                 && "AT WM 81 26 F1 3E".equals(
                         ElmTransport.spacedAtCommand("ATWM8126F13E"))
                 && "AT SW 96".equals(
@@ -1226,16 +1226,16 @@ public final class ObdParserTest {
 
         check(java.util.Arrays.equals(
                         ElmTransport.renaultKwpModuleCommands("26", true),
-                        new String[]{"ATSH8126F1", "ATSW96", "ATIB10",
+                        new String[]{"ATSH8226F1", "ATSW96", "ATIB10",
                                 "ATSP5", "ATFI"})
                 && java.util.Arrays.equals(
                         ElmTransport.renaultKwpModuleCommands("7A", false),
-                        new String[]{"ATSH817AF1", "ATSW96", "ATIB10",
+                        new String[]{"ATSH827AF1", "ATSW96", "ATIB10",
                                 "ATSP4", "ATSI"})
-                && "8126F1".equals(
+                && "8226F1".equals(
                         ElmTransport.renaultKwpModuleHeader("26"))
                 && elmClient.contains("identifyRenaultKwpModule"),
-                "codigos Renault KWP ATSH81 SW96 IB10 SP5 FI");
+                "codigos Renault KWP ATSH82 SW96 IB10 SP5 FI");
 
         // Regressao 2.5.0: print real UCH NO DATA em todas as
         // tentativas. Erro curto, sem culpar adaptador e sem lista
@@ -1348,7 +1348,7 @@ public final class ObdParserTest {
                 && elmClient.contains("public String clearFaults()")
                 && mainActivity.contains("\"Apagar falhas OBD2\"")
                 && mainActivity.contains("confirmClearFaults()")
-                && mainActivity.contains("3.1.8")
+                && mainActivity.contains("3.1.9")
                 && mainActivity.contains("updateModelStatusLabel")
                 && mainActivity.contains("localModelFailed")
                 && !mainActivity.contains("onlineModel")
@@ -1610,6 +1610,26 @@ public final class ObdParserTest {
                 "grafico duracao h");
         check(ChartSeries.format(Double.NaN, 0, "rpm").equals("—"),
                 "grafico formato sem valor");
+        // Auditoria 3.1.9: respostas reais e divergencias corrigidas.
+        check(ObdParser.isNoData("CAN ERROR")
+                && ObdParser.isNoData("SEARCHING...")
+                && ObdParser.isNoData("?")
+                && !ObdParser.isNoData("SEARCHING...\r41009E3EB811"),
+                "parser erro nao e resposta");
+        check(ObdParser.dtcs("43010335000000", 0x03)
+                        .equals(java.util.Arrays.asList("P0335"))
+                && ObdParser.dtcs("0:43020335\r1:03010000", 0x03).size() == 2,
+                "parser DTC padding e multiframe");
+        check(!TerminalPolicy.isAllowed("ATMA")
+                && !TerminalPolicy.isAllowed("ATBI")
+                && !TerminalPolicy.isAllowed("ATFCSD112233")
+                && !TerminalPolicy.isAllowed("ATZ")
+                && TerminalPolicy.isAllowed("ATSP5")
+                && TerminalPolicy.isAllowed("ATSH8226F1"),
+                "terminal allowlist fechada AT");
+        check("2414".equals(V42SensorCatalog.byDid("2414").did)
+                && V42SensorCatalog.byDid("242F") == null,
+                "borboleta comandada DID setpoint");
         // Atualização igual ao exemplo: tag + APK direto, sem version.json.
         try {
             UpdateManifest up = UpdateManifest.parseGithubRelease(
