@@ -1673,6 +1673,13 @@ public final class ObdParserTest {
                     "{\"tag_name\":\"v3.1.7\",\"assets\":[]}");
             } catch (java.io.IOException e) { noApk = true; }
             check(noApk, "update release sem APK falha");
+            check(UpdateManifest.sameSignatures(
+                    new byte[][]{{1, 2, 3}}, new byte[][]{{1, 2, 3}})
+                    && !UpdateManifest.sameSignatures(
+                    new byte[][]{{1, 2, 3}}, new byte[][]{{1, 2, 4}})
+                    && !UpdateManifest.sameSignatures(
+                    new byte[0][], new byte[0][]),
+                    "update assinatura compara conteudo certificado");
         } catch (java.io.IOException e) {
             check(false, "update release valida: " + e.getMessage());
         }

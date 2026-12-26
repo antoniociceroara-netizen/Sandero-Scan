@@ -142,7 +142,7 @@ public final class AppUpdater {
         try {
             PackageInfo installed = pm.getPackageInfo(
                     context.getPackageName(), flags);
-            if (!Arrays.equals(signatures(installed),
+            if (!UpdateManifest.sameSignatures(signatures(installed),
                     signatures(archive))) {
                 apk.delete();
                 throw new IOException(

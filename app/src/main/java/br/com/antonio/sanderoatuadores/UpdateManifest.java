@@ -3,6 +3,7 @@ package br.com.antonio.sanderoatuadores;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.Arrays;
 import java.util.Map;
 
 /** Release do GitHub: versão pela tag e APK direto dos assets. */
@@ -70,6 +71,12 @@ public final class UpdateManifest {
             return new UpdateManifest(version, fallbackUrl, fallbackName, notes);
         }
         throw new IOException("Release sem APK para baixar.");
+    }
+
+    /** Compara certificados por conteúdo, não por referência dos arrays. */
+    public static boolean sameSignatures(byte[][] a, byte[][] b) {
+        return a != null && b != null && a.length > 0
+                && Arrays.deepEquals(a, b);
     }
 
     public boolean isNewerThan(String currentVersionName) {
