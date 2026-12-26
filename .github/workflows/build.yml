@@ -31,23 +31,53 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ runner.temp }}/sandero-scan-release.jks
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Signing secrets missing; debug APK only, no release."
+            echo "Signing secret missing; debug APK only, no release."
             exit 0
           fi
-          KEYSTORE_PATH="$RUNNER_TEMP/sandero-scan-release.jks"
-          python3 -c "import os,base64,re; open(os.environ['KEYSTORE_PATH'],'wb').write(base64.b64decode(re.sub(r'[^A-Za-z0-9+/=]','',os.environ['ANDROID_KEYSTORE_BASE64']),validate=True))"
-          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          export KEYSTORE_PATH="$RUNNER_TEMP/sandero-scan-release.jks"
+          python3 - <<'PY'
+          import base64, os, re, sys
+          raw = os.environ["ANDROID_KEYSTORE_BASE64"].strip().strip('"').strip("'")
+          compact = re.sub(r"\s+", "", raw)
+          compact = compact.replace("-", "+").replace("_", "/")
+          compact += "=" * (-len(compact) % 4)
+          try:
+              data = base64.b64decode(compact, validate=True)
+          except Exception as exc:
+              print(f"::error::ANDROID_KEYSTORE_BASE64 invalido: {exc}; tamanho={len(compact)}")
+              sys.exit(1)
+          with open(os.environ["KEYSTORE_PATH"], "wb") as fh:
+              fh.write(data)
+          print(f"Keystore decodificada: {len(data)} bytes")
+          PY
+          EXPECTED="53C576BCB7EBCFF45CE4701CD983BF9947C6BFB78507358EE7DA15F985D0EA10"
+          check_key() {
+            keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$1" -alias "$2" 2>/tmp/keytool.err | \
+              sed -n 's/.*SHA256:[[:space:]]*//p' | tr -d ':[:space:]' | tr 'a-f' 'A-F' | grep -qx "$EXPECTED"
+          }
+          MODE=""
+          if check_key "android" "androiddebugkey"; then
+            MODE="default"
+          elif [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && check_key "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS"; then
+            MODE="secret"
+          else
+            echo "::error::Keystore dos secrets nao abriu ou nao e a mesma chave local."
+            cat /tmp/keytool.err || true
+            exit 1
+          fi
+          echo "Assinatura conferida: mesma chave local (fingerprint SHA-256 esperado)."
           echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
           echo "configured=true" >> "$GITHUB_OUTPUT"
       - name: Build signed APK
         if: steps.signing.outputs.configured == 'true'
         env:
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.path }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ steps.signing.outputs.mode == 'secret' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ steps.signing.outputs.mode == 'secret' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ steps.signing.outputs.mode == 'secret' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: ./build.sh
       - name: Build debug APK
         if: steps.signing.outputs.configured != 'true'

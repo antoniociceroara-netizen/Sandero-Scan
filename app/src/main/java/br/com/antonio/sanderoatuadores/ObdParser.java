@@ -152,9 +152,11 @@ public final class ObdParser {
     public static boolean isNoData(String response) {
         if (response == null) return true;
         String r = response.toUpperCase(Locale.US);
-        if (r.contains("4100") || r.contains("43") || r.contains("47")) {
-            // Resposta util junto de SEARCHING nao e sem dados.
-            if (!r.contains("NO DATA") && !r.contains("CAN ERROR")) return false;
+        String hex = cleanHex(r);
+        if (hex.matches(".*41[0-9A-F]{2}[0-9A-F]{2,}.*")
+                || hex.contains("43") || hex.contains("47")) {
+            // SEARCHING/NO DATA atrasado nao apaga PID valido.
+            return false;
         }
         return r.contains("NO DATA") || r.contains("UNABLE TO CONNECT")
                 || r.contains("CAN ERROR") || r.contains("SEARCHING")

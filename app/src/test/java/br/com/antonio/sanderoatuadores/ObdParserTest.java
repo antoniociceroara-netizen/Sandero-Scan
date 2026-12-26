@@ -1348,7 +1348,9 @@ public final class ObdParserTest {
                 && elmClient.contains("public String clearFaults()")
                 && mainActivity.contains("\"Apagar falhas OBD2\"")
                 && mainActivity.contains("confirmClearFaults()")
-                && mainActivity.contains("3.1.9")
+                && mainActivity.contains("3.1.10")
+                && mainActivity.contains("readSensors(false);")
+                && mainActivity.contains("supportedPids = ObdParser.supportedPids(init.supported, 0);")
                 && mainActivity.contains("updateModelStatusLabel")
                 && mainActivity.contains("localModelFailed")
                 && !mainActivity.contains("onlineModel")
@@ -1627,6 +1629,14 @@ public final class ObdParserTest {
                 && TerminalPolicy.isAllowed("ATSP5")
                 && TerminalPolicy.isAllowed("ATSH8226F1"),
                 "terminal allowlist fechada AT");
+        check(!ObdParser.isNoData("SEARCHING...\r410C0C80")
+                && ObdParser.pidValue("SEARCHING...\r410C0C80", 0x0C) == 800.0
+                && ElmTransport.isUsableResponse(
+                        "NO DATA\r410B64", "410B")
+                && ObdParser.supportedPids("41009E3EB811", 0)
+                        .containsAll(java.util.Arrays.asList(
+                                0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x11)),
+                "sensores automaticos ao conectar A5/4100");
         check("2414".equals(V42SensorCatalog.byDid("2414").did)
                 && V42SensorCatalog.byDid("242F") == null,
                 "borboleta comandada DID setpoint");

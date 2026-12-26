@@ -369,7 +369,7 @@ public final class MainActivity extends Activity {
         View title = text("Sandero Scan", 30, TEXT, true);
         headerRow.addView(title, weight());
         root.addView(headerRow);
-        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.9", 15, MUTED, false);
+        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.10", 15, MUTED, false);
         View warning = text("Atuadores: não comprovado no carro até identificar o módulo (6180)", 13, AMBER, true);
         View headerSpacer = spacer(14);
         View connectionCard = buildConnectionCard();
@@ -3641,8 +3641,12 @@ public final class MainActivity extends Activity {
 
     /** Vazio = nao foi possivel descobrir: le todos, como antes. */
     private java.util.Set<Integer> discoverPids() throws IOException {
-        java.util.Set<Integer> all = new java.util.HashSet<>();
-        for (int base = 0; base <= 0x40; base += 0x20) {
+        java.util.Set<Integer> all = supportedPids == null
+                ? new java.util.HashSet<>() : new java.util.HashSet<>(supportedPids);
+        int firstBase = all.contains(0x40) ? 0x40
+                : all.contains(0x20) ? 0x20 : 0;
+        if (!all.isEmpty() && firstBase == 0) return all;
+        for (int base = firstBase; base <= 0x40; base += 0x20) {
             java.util.Set<Integer> found = ObdParser.supportedPids(
                     elm.readObd(String.format(Locale.US, "01%02X", base),
                             6000), base);
@@ -3658,6 +3662,10 @@ public final class MainActivity extends Activity {
     }
 
     private void readSensors() throws IOException {
+        readSensors(true);
+    }
+
+    private void readSensors(boolean includeV42) throws IOException {
         if (supportedPids == null) supportedPids = discoverPids();
         for (int pid : DataSnapshot.PIDS) {
             if (!supportedPids.isEmpty() && !supportedPids.contains(pid)) {
@@ -3675,8 +3683,8 @@ public final class MainActivity extends Activity {
         }
         String voltage = elm.safeCommand("ATRV", 3000);
         if (!voltage.isEmpty()) connectorVoltage = firstLine(voltage);
-        lastV42Values.clear();
-        if (!skipV42) {
+        if (includeV42) lastV42Values.clear();
+        if (includeV42 && !skipV42) {
             try {
                 lastV42Values.putAll(elm.readV42Sensors(definition));
                 motorIdentified = true;
@@ -4071,6 +4079,14 @@ public final class MainActivity extends Activity {
                 Elm327Client.InitResult init = elm.initialize();
                 connectorVoltage = firstLine(init.voltage);
                 boolean carResponded = !ObdParser.isNoData(init.supported);
+                if (carResponded) {
+                    supportedPids = ObdParser.supportedPids(init.supported, 0);
+                    try {
+                        readSensors(false);
+                    } catch (Exception e) {
+                        appendLog("Sensores OBD2 automáticos: " + e.getMessage());
+                    }
+                }
                 setStatus(carResponded ? "Conectado" : "Sem resposta da central");
                 ui.post(() -> {
                     if (flowView != null) {
@@ -4079,6 +4095,8 @@ public final class MainActivity extends Activity {
                                 : "Adaptador conectado • protocolo não detectado");
                     }
                     refreshMileage();
+                    updateSensorValues();
+                    refreshChart();
                     showSection(0);
                 });
                 appendLog("Conexão: " + firstLine(init.banner)
