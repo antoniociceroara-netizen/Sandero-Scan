@@ -8,10 +8,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkInfo;
-import android.net.NetworkRequest;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -62,9 +58,6 @@ import java.util.concurrent.Executors;
 /** Conexão, modelo 3D, testes de atuadores e sensores. */
 public final class MainActivity extends Activity {
     private static final int REQ_BT_CONNECT = 41;
-    private static final String ONLINE_MODEL_URL =
-            "https://sketchfab.com/models/"
-                    + "313c05fa917f451eae848dd361404a85/embed";
     private static final String LOCAL_MODEL_URL =
             "https://sandero.local/model3d/index.html";
 
@@ -238,25 +231,17 @@ public final class MainActivity extends Activity {
     private boolean modelMarkerVisible;
     private int localModelRetries;
     private WebView localModelView;
-    private WebView onlineModelView;
     private TextView modelOverlayView;
     private ModelMarkerView modelMarkerView;
     private Button modelRecenterButton;
     private boolean localModelLoaded;
-    private boolean onlineModelLoaded;
     private boolean localModelFailed;
-    private boolean onlineModelFailed;
-    private boolean onlineModelAttempted;
     private int modelReadyAttempts;
     private String modelMarkerKey = "THROTTLE";
     private String modelOverlayLabel = "Borboleta";
     private Car3DView.VisualState modelVisualState =
             Car3DView.VisualState.SELECTED;
-    private ConnectivityManager.NetworkCallback networkCallback;
     private final Runnable modelReadyCheck = this::checkModelReady;
-    private final Runnable modelOnlineTimeout = () -> {
-        if (!onlineModelLoaded) hideOnlineModel();
-    };
 
     private void checkModelReady() {
         if (localModelView == null || localModelLoaded) return;
@@ -273,32 +258,11 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private final class OnlineModelBridge {
-        @JavascriptInterface
-        public void markerPosition(double x, double y, boolean visible) {
-            ui.post(() -> {
-                if (onlineModelLoaded && modelMarkerView != null) {
-                    modelMarkerView.setProjectedPosition((float) x, (float) y, visible);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void onlineReady() {
-            ui.post(MainActivity.this::showOnlineModel);
-        }
-
-        @JavascriptInterface
-        public void onlineError() {
-            ui.post(MainActivity.this::hideOnlineModel);
-        }
-    }
-
     private final class LocalModelBridge {
         @JavascriptInterface
         public void markerPosition(double x, double y, boolean visible) {
             ui.post(() -> {
-                if (!onlineModelLoaded && modelMarkerView != null) {
+                if (modelMarkerView != null) {
                     modelMarkerView.setProjectedPosition((float) x, (float) y, visible);
                 }
             });
@@ -354,7 +318,6 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (localModelView != null) localModelView.onResume();
-        if (onlineModelView != null) onlineModelView.onResume();
         if (reopenChooserOnResume) {
             reopenChooserOnResume = false;
             ui.post(this::chooseDevice);
@@ -369,7 +332,6 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         if (localModelView != null) localModelView.onPause();
-        if (onlineModelView != null) onlineModelView.onPause();
         if (liveRunning) {
             liveRunning = false;
             updateLiveButton();
@@ -383,17 +345,10 @@ public final class MainActivity extends Activity {
         testingTest = null;
         ui.removeCallbacks(pulseRunnable);
         ui.removeCallbacks(modelReadyCheck);
-        ui.removeCallbacks(modelOnlineTimeout);
-        unregisterNetworkCallback();
         if (localModelView != null) {
             localModelView.stopLoading();
             localModelView.destroy();
             localModelView = null;
-        }
-        if (onlineModelView != null) {
-            onlineModelView.stopLoading();
-            onlineModelView.destroy();
-            onlineModelView = null;
         }
         elm.closeQuietly();
         io.shutdownNow();
@@ -414,7 +369,7 @@ public final class MainActivity extends Activity {
         View title = text("Sandero Scan", 30, TEXT, true);
         headerRow.addView(title, weight());
         root.addView(headerRow);
-        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.7", 15, MUTED, false);
+        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.8", 15, MUTED, false);
         View warning = text("Atuadores: não comprovado no carro até identificar o módulo (6180)", 13, AMBER, true);
         View headerSpacer = spacer(14);
         View connectionCard = buildConnectionCard();
@@ -510,14 +465,8 @@ public final class MainActivity extends Activity {
                         Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         loadingParams.setMargins(dp(10), dp(10), dp(10), dp(10));
         modelFrame.addView(modelLoadingView, loadingParams);
-        localModelView = buildModelView(false);
+        localModelView = buildModelView();
         modelFrame.addView(localModelView,
-                new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
-        onlineModelView = buildModelView(true);
-        onlineModelView.setAlpha(0f);
-        modelFrame.addView(onlineModelView,
                 new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
@@ -580,7 +529,7 @@ public final class MainActivity extends Activity {
     }
 
 
-    private WebView buildModelView(boolean online) {
+    private WebView buildModelView() {
         WebView view = new WebView(this);
         view.setVisibility(View.VISIBLE);
         view.setBackgroundColor(Color.TRANSPARENT);
@@ -597,7 +546,7 @@ public final class MainActivity extends Activity {
         });
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(online);
+        settings.setDomStorageEnabled(false);
         // Sem overview/wide viewport: layout na largura real do
         // aparelho, canvas em resolucao cheia e toque sem escala.
         settings.setLoadWithOverviewMode(false);
@@ -614,17 +563,12 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.setSafeBrowsingEnabled(true);
         }
-        if (online) {
-            view.addJavascriptInterface(
-                    new OnlineModelBridge(), "AndroidModel");
-        } else {
-            view.addJavascriptInterface(
-                    new LocalModelBridge(), "AndroidLocalModel");
-        }
+        view.addJavascriptInterface(
+                new LocalModelBridge(), "AndroidLocalModel");
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
-                if (!online && message.messageLevel()
+                if (message.messageLevel()
                         == ConsoleMessage.MessageLevel.ERROR) {
                     appendLog("Modelo 3D: " + message.message());
                 }
@@ -637,7 +581,7 @@ public final class MainActivity extends Activity {
                     WebView webView, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
                 String path = request.getUrl().getPath();
-                if (!online && "sandero.local".equals(host)
+                if ("sandero.local".equals(host)
                         && path != null
                         && path.startsWith("/model3d/")) {
                     String asset = path.substring(1);
@@ -657,10 +601,6 @@ public final class MainActivity extends Activity {
                                         new byte[0]));
                     }
                 }
-                if (online && "https".equals(
-                        request.getUrl().getScheme())) {
-                    return null;
-                }
                 return new WebResourceResponse("text/plain", "UTF-8",
                         new ByteArrayInputStream(new byte[0]));
             }
@@ -669,15 +609,11 @@ public final class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(
                     WebView webView, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
-                if (!online) return !"sandero.local".equals(host);
-                return !"sketchfab.com".equals(host)
-                        && (host == null
-                        || !host.endsWith(".sketchfab.com"));
+                return !"sandero.local".equals(host);
             }
 
             @Override
             public void onPageFinished(WebView webView, String url) {
-                if (online) return;
                 modelReadyAttempts = 0;
                 ui.removeCallbacks(modelReadyCheck);
                 ui.postDelayed(modelReadyCheck, 300);
@@ -687,10 +623,7 @@ public final class MainActivity extends Activity {
             public void onReceivedError(WebView webView,
                     WebResourceRequest request, WebResourceError error) {
                 if (!request.isForMainFrame()) return;
-                if (online) {
-                    onlineModelFailed = true;
-                    hideOnlineModel();
-                } else if (!localModelLoaded) showFallbackModel();
+                if (!localModelLoaded) showFallbackModel();
             }
 
             @Override
@@ -699,91 +632,20 @@ public final class MainActivity extends Activity {
                     WebResourceResponse response) {
                 if (!request.isForMainFrame()
                         || response.getStatusCode() < 400) return;
-                if (online) {
-                    onlineModelFailed = true;
-                    hideOnlineModel();
-                } else if (!localModelLoaded) showFallbackModel();
+                if (!localModelLoaded) showFallbackModel();
             }
         });
         return view;
     }
 
-    private boolean hasNetwork() {
-        try {
-            ConnectivityManager manager = (ConnectivityManager)
-                    getSystemService(CONNECTIVITY_SERVICE);
-            NetworkInfo info = manager == null ? null
-                    : manager.getActiveNetworkInfo();
-            return info != null && info.isConnected();
-        } catch (Exception e) {
-            return false;
-        }
-    }
 
-    private void registerNetworkCallback() {
-        if (networkCallback != null) return;
-        try {
-            ConnectivityManager manager = (ConnectivityManager)
-                    getSystemService(CONNECTIVITY_SERVICE);
-            if (manager == null) return;
-            networkCallback =
-                    new ConnectivityManager.NetworkCallback() {
-                        @Override
-                        public void onAvailable(Network network) {
-                            ui.post(() -> {
-                                if (!onlineModelLoaded) {
-                                    onlineModelFailed = false;
-                                    loadOnlineModel();
-                                }
-                            });
-                        }
 
-                        @Override
-                        public void onLost(Network network) {
-                            ui.post(() -> {
-                                if (!hasNetwork()) hideOnlineModel();
-                            });
-                        }
-                    };
-            manager.registerNetworkCallback(
-                    new NetworkRequest.Builder().build(),
-                    networkCallback);
-        } catch (Exception e) {
-            networkCallback = null;
-        }
-    }
 
-    private void unregisterNetworkCallback() {
-        if (networkCallback == null) return;
-        try {
-            ConnectivityManager manager = (ConnectivityManager)
-                    getSystemService(CONNECTIVITY_SERVICE);
-            if (manager != null) {
-                manager.unregisterNetworkCallback(networkCallback);
-            }
-        } catch (Exception ignored) {
-        }
-        networkCallback = null;
-    }
-
-    /** GLB local imediato embaixo; embed por cima quando pronto. */
+    /** Somente GLB local: sem embed, sem rede, sem segunda WebView. */
     private void loadModel() {
-        // Preload do GLB local primeiro, sem competir com o embed.
         loadLocalModel();
-        registerNetworkCallback();
-        scheduleOnlineModel();
     }
 
-    private boolean onlineModelScheduled;
-
-    private void scheduleOnlineModel() {
-        if (onlineModelScheduled || onlineModelLoaded) return;
-        onlineModelScheduled = true;
-        ui.postDelayed(() -> {
-            onlineModelScheduled = false;
-            if (hasNetwork() && !onlineModelLoaded) loadOnlineModel();
-        }, localModelLoaded ? 400 : 6000);
-    }
 
     private void loadLocalModel() {
         localModelLoaded = false;
@@ -811,77 +673,14 @@ public final class MainActivity extends Activity {
         localModelView.loadUrl(LOCAL_MODEL_URL);
     }
 
-    private String onlineModelHtml() {
-        return "<!doctype html><html><head><meta name='viewport' content"
-                + "='width=device-width,initial-scale=1'><style>html,body{margin:0;width:100%;height:100%;ove"
-                + "rflow:hidden;background:transparent}iframe{border:0;width:100%;height:100%}</style><script"
-                + " src='https://static.sketchfab.com/api/sketchfab-viewer-1.12.1.js'></script></head><body><"
-                + "iframe id='api-frame' title='2000 Dacia Sandero' allow='autoplay; fullscreen; xr-spatial-t"
-                + "racking' allowfullscreen></iframe><script>var api=null,markerKey='THROTTLE',lastSent='';va"
-                + "r ANCH={INJECTOR_1:[-.18,.10,.34],INJECTOR_2:[-.06,.10,.34],INJECTOR_3:[.06,.10,.34],INJEC"
-                + "TOR_4:[.18,.10,.34],FUEL_PUMP:[.10,-.16,-.36],CANISTER:[-.24,.02,.38],THROTTLE:[.16,.13,.3"
-                + "0],FAN_LOW:[0,.02,.47],FAN_HIGH:[0,.02,.47],AC_RELAY:[-.28,.06,.36],PTC_1:[-.10,.08,.10],P"
-                + "TC_2:[0,.08,.10],PTC_3:[.10,.08,.10],RPM:[-.20,.02,.28],SPEED:[-.24,-.18,.30],COOLANT:[.22"
-                + ",.08,.40],INTAKE:[.24,.12,.26],THROTTLE_SENSOR:[.16,.13,.30],PEDAL:[-.18,-.10,.10],MAP:[.0"
-                + "2,.14,.32],LAMBDA1:[.10,-.08,.36],LAMBDA2:[.10,-.20,.02],VOLTAGE:[-.26,.08,.38],FUEL_TRIM:"
-                + "[0,.10,.34],TIMING:[-.22,.06,.34],LOAD:[.16,.13,.30],KNOCK:[.05,.02,.32],UCH:[-.24,.02,.10"
-                + "]};var CENTER=[-38.144,-31.284,80.140],UNIT=85.662;function anchor(){var a=ANCH[markerKey]"
-                + "||[0,.10,-.02];return[CENTER[0]+a[0]*UNIT,CENTER[1]-a[1]*UNIT,CENTER[2]-a[2]*UNIT];}functi"
-                + "on sub(a,b){return[a[0]-b[0],a[1]-b[1],a[2]-b[2]];}function dot(a,b){return a[0]*b[0]+a[1]"
-                + "*b[1]+a[2]*b[2];}function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b"
-                + "[1]-a[1]*b[0]];}function norm(a){var l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,"
-                + "a[2]/l];}function send(x,y,v){var k=v?x.toFixed(3)+','+y.toFixed(3):'hidden';if(k===lastSe"
-                + "nt)return;lastSent=k;try{AndroidModel.markerPosition(x,y,v);}catch(e){}}function project()"
-                + "{if(!api||!api.getCameraLookAt)return;api.getCameraLookAt(function(err,cam){if(err||!cam)r"
-                + "eturn;var eye=cam.position,target=cam.target;var fwd=norm(sub(target,eye));var right=norm("
-                + "cross(fwd,[0,1,0]));var up=cross(right,fwd);var rel=sub(anchor(),eye);var z=dot(rel,fwd);i"
-                + "f(z<=0){send(0,0,false);return;}var fov=24;var tan=Math.tan(fov*Math.PI/360);var aspect=in"
-                + "nerWidth/Math.max(1,innerHeight);var nx=dot(rel,right)/(z*tan*aspect);var ny=dot(rel,up)/("
-                + "z*tan);if(nx<-1.05||nx>1.05||ny<-1.05||ny>1.05){send(0,0,false);return;}send(nx*.5+.5,-ny*"
-                + ".5+.5,true);});}window.setOnlineMarker=function(key,label,state){markerKey=key;lastSent=''"
-                + ";project();};window.recenterOnline=function(){if(api&&api.setCameraLookAt)api.setCameraLoo"
-                + "kAt([CENTER[0]+170,CENTER[1]-105,CENTER[2]-235],[CENTER[0],CENTER[1],CENTER[2]],0.6);};t"
-                + "ry{var client=new Sketchfab(document.getElementById('api-frame'));client.init('313c05fa917"
-                + "f451eae848dd361404a85',{autostart:1,camera:0,ui_theme:'light',dpr:2,ui_infos:0,ui_controls"
-                + ":0,ui_stop:0,ui_vr:0,ui_fullscreen:0,ui_annotations:0,ui_watermark_link:0,transparent:0,su"
-                + "ccess:function(a){api=a;api.start();api.addEventListener('viewerready',function(){try{if(a"
-                + "pi.setFov)api.setFov(24);}catch(e){}window.recenterOnline();setInterval(project,60);projec"
-                + "t();AndroidModel.onlineReady();});},error:function(){AndroidModel.onlineError();}});}catch"
-                + "(e){AndroidModel.onlineError();}</script></body></html>";
-    }
 
-    private void loadOnlineModel() {
-        if (onlineModelView == null || onlineModelLoaded) return;
-        onlineModelAttempted = true;
-        onlineModelFailed = false;
-        onlineModelView.animate().cancel();
-        onlineModelView.setAlpha(0f);
-        onlineModelView.setVisibility(View.VISIBLE);
-        // Embed carregando nao rouba toque do GLB local; so assume
-        // a frente (e o toque) no viewerready.
-        onlineModelView.setClickable(false);
-        bringModelLayersToFront();
-        updateModelStatusLabel();
-        ui.removeCallbacks(modelOnlineTimeout);
-        ui.postDelayed(modelOnlineTimeout, 20000);
-        onlineModelView.loadDataWithBaseURL(
-                "https://sketchfab.com/", onlineModelHtml(),
-                "text/html", "UTF-8", null);
-    }
 
     private void bringModelLayersToFront() {
-        // Uma camada interativa por vez: a pronta fica na frente e
-        // recebe arrastar/pinca; camada transparente/carregando ou
-        // que falhou nao intercepta o toque da outra.
+        // Camada unica local recebe arrastar/pinca.
         if (localModelView != null) {
-            boolean localFront = !onlineModelLoaded
-                    && !localModelFailed;
+            boolean localFront = !localModelFailed;
             localModelView.setClickable(localFront);
             if (localFront) localModelView.bringToFront();
-        }
-        if (onlineModelView != null) {
-            onlineModelView.setClickable(onlineModelLoaded);
-            if (onlineModelLoaded) onlineModelView.bringToFront();
         }
         if (modelMarkerView != null) modelMarkerView.bringToFront();
         if (modelRecenterButton != null) modelRecenterButton.bringToFront();
@@ -889,17 +688,14 @@ public final class MainActivity extends Activity {
 
     private void updateModelStatusLabel() {
         if (modelLoadingView == null) return;
-        if (localModelLoaded || onlineModelLoaded) {
+        if (localModelLoaded) {
             modelLoadingView.setVisibility(View.GONE);
             if (modelPosterView != null) {
                 modelPosterView.setVisibility(View.GONE);
             }
             return;
         }
-        boolean onlineSettled = onlineModelFailed
-                || (onlineModelAttempted && !hasNetwork());
-        if (localModelFailed && onlineSettled) {
-            // Indisponivel so com as duas camadas falhadas de verdade.
+        if (localModelFailed) {
             modelLoadingView.setText(
                     "Modelo 3D indisponível • toque em Recentrar");
         } else {
@@ -928,49 +724,18 @@ public final class MainActivity extends Activity {
         bringModelLayersToFront();
         updateModelStatusLabel();
         appendLog("Modelo 3D local pronto (GLB prata).");
-        scheduleOnlineModel();
         updateModelMarker();
         refreshModelOverlay();
     }
 
-    private void showOnlineModel() {
-        if (onlineModelView == null) return;
-        ui.removeCallbacks(modelOnlineTimeout);
-        onlineModelLoaded = true;
-        onlineModelFailed = false;
-        onlineModelView.animate().cancel();
-        onlineModelView.setAlpha(1f);
-        onlineModelView.setVisibility(View.VISIBLE);
-        bringModelLayersToFront();
-        updateModelStatusLabel();
-        refreshModelOverlay();
-    }
 
-    private void hideOnlineModel() {
-        ui.removeCallbacks(modelOnlineTimeout);
-        boolean wasLoaded = onlineModelLoaded;
-        onlineModelLoaded = false;
-        if (onlineModelAttempted) onlineModelFailed = true;
-        if (onlineModelView != null) {
-            onlineModelView.animate().cancel();
-            onlineModelView.setAlpha(0f);
-            onlineModelView.setClickable(false);
-        }
-        if (wasLoaded && modelMarkerView != null) {
-            modelMarkerView.clearProjectedPosition();
-        }
-        bringModelLayersToFront();
-        updateModelStatusLabel();
-        updateModelMarker();
-        refreshModelOverlay();
-    }
 
     private void showFallbackModel() {
         if (localModelLoaded) return;
         localModelLoaded = false;
         ui.removeCallbacks(modelReadyCheck);
         if (car3d != null) car3d.setVisibility(View.GONE);
-        if (modelPosterView != null && !onlineModelLoaded) {
+        if (modelPosterView != null) {
             modelPosterView.setVisibility(View.VISIBLE);
         }
         if (localModelRetries < 2 && localModelView != null) {
@@ -983,38 +748,26 @@ public final class MainActivity extends Activity {
         } else {
             localModelFailed = true;
             if (localModelView != null) {
-                // Camada local morta sai da frente: embed recebe toque.
+                // Camada local morta sai da frente.
                 localModelView.setAlpha(0f);
                 localModelView.setClickable(false);
             }
             bringModelLayersToFront();
             updateModelStatusLabel();
-            if (!onlineModelLoaded && !onlineModelAttempted
-                    && hasNetwork()) {
-                loadOnlineModel();
-            }
         }
         refreshModelOverlay();
     }
 
     private void recenterModel() {
-        if (!localModelLoaded && !onlineModelLoaded) {
+        if (!localModelLoaded) {
             localModelRetries = 0;
             localModelFailed = false;
-            onlineModelFailed = false;
-            onlineModelAttempted = false;
             loadLocalModel();
-            if (hasNetwork()) loadOnlineModel();
             return;
         }
         if (localModelLoaded && localModelView != null) {
             localModelView.evaluateJavascript(
                     "window.resetCamera && window.resetCamera()", null);
-        }
-        if (onlineModelLoaded && onlineModelView != null) {
-            onlineModelView.evaluateJavascript(
-                    "window.recenterOnline && window.recenterOnline()",
-                    null);
         }
         if (car3d != null) car3d.resetCamera();
     }
@@ -1025,12 +778,6 @@ public final class MainActivity extends Activity {
         if (localModelView != null) {
             localModelView.evaluateJavascript(
                     "window.setMarker && window.setMarker('"
-                    + modelMarkerKey + "','" + label + "','"
-                    + modelVisualState.name() + "')", null);
-        }
-        if (onlineModelView != null) {
-            onlineModelView.evaluateJavascript(
-                    "window.setOnlineMarker && window.setOnlineMarker('"
                     + modelMarkerKey + "','" + label + "','"
                     + modelVisualState.name() + "')", null);
         }

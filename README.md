@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.7** (`versionCode` 69). Nome visível:
+Versão atual: **3.1.8** (`versionCode` 70). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.7.apk`.
+`sandero-scan-3.1.8.apk`.
 
 ## Recursos
 
@@ -21,7 +21,7 @@ cima da instalação existente. APK da release:
   PTC 1–3), somente após identificação compatível `2180 → 6180`,
   com checklist, confirmação, Stop e restauração do adaptador.
 - **Modelo 3D:** GLB local embutido (tonielpro520, CC BY 4.0) e
-  embed Sketchfab do mesmo modelo em camadas; arrastar gira,
+  somente GLB local, sem embed Sketchfab; arrastar gira,
   pinça amplia e o marcador acompanha a peça selecionada.
 - **UCH:** identificação, backup, 14 atuadores, 16 configurações
   reversíveis, 27 parâmetros, estados e 12 falhas somente
@@ -47,14 +47,14 @@ assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
 
-## Versão 3.1.7
+## Versão 3.1.8
 
-- `versionCode`: 69
-- `versionName`: 3.1.7
+- `versionCode`: 70
+- `versionName`: 3.1.8
 - Atualização igual ao aplicativo de exemplo: consulta
   `https://api.github.com/repos/antoniociceroara-netizen/Sandero-Scan/releases/latest`,
-  a versão vem da tag da release (`v3.1.7` → `3.1.7`) e o APK
-  anexado (`sandero-scan-3.1.7.apk`) é baixado direto, sem
+  a versão vem da tag da release (`v3.1.8` → `3.1.8`) e o APK
+  anexado (`sandero-scan-3.1.8.apk`) é baixado direto, sem
   `version.json` e sem fonte configurável.
 - Verifica automaticamente ao abrir e ao retomar (limite curto
   de 5 min) e imediatamente pelo botão **Atualização**.
@@ -64,8 +64,9 @@ publica-o na release `v<versionName>`, somente com o APK anexado.
   `versionCode` maior e mesma assinatura da instalação atual.
 - Solicita a permissão de instalação de apps desconhecidos
   (`REQUEST_INSTALL_PACKAGES`) quando necessário.
-- Modelo 3D em pé, girável e com zoom; marcador do atuador
-  acompanha rotação e zoom nas duas camadas.
+- Modelo 3D somente GLB local, sem embed Sketchfab, com
+  renderização sob demanda para reduzir travamentos; marcador
+  do atuador acompanha rotação e zoom.
 
 ## Assinatura para atualizações
 
@@ -1067,3 +1068,10 @@ apps desconhecidos, abre as configurações do Android.
 Workflow **Build APK** e Secrets de assinatura preparados em
 `.github/workflows/build.yml`. Ainda não comprovado no
 aparelho/carro.
+
+
+## Modelo local sem embed (3.1.8)
+
+- Embed Sketchfab removido: uma unica WebView com GLB local.
+- Render sob demanda (parado nao redesenha em loop), DPR limitado
+  a 1,75 e anisotropia ate 4x para reduzir travamento.

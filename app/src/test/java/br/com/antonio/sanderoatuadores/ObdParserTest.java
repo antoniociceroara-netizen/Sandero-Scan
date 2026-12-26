@@ -1348,13 +1348,11 @@ public final class ObdParserTest {
                 && elmClient.contains("public String clearFaults()")
                 && mainActivity.contains("\"Apagar falhas OBD2\"")
                 && mainActivity.contains("confirmClearFaults()")
-                && mainActivity.contains("3.1.7")
+                && mainActivity.contains("3.1.8")
                 && mainActivity.contains("updateModelStatusLabel")
-                && mainActivity.contains("localModelFailed && onlineSettled")
-                && mainActivity.contains("onlineModelView.setClickable(onlineModelLoaded)")
-                && !mainActivity.contains("return \"private String onlineModelHtml()")
+                && mainActivity.contains("localModelFailed")
+                && !mainActivity.contains("onlineModel")
                 && mainActivity.contains("bringModelLayersToFront")
-                && mainActivity.contains("CENTER[1]-105")
                 && mainActivity.contains("checkForUpdate")
                 && mainActivity.contains("v -> checkForUpdate(true)")
                 && mainActivity.contains("Verificando atualização")
@@ -1365,13 +1363,9 @@ public final class ObdParserTest {
                 && !mainActivity.contains("car3d.setVisibility(View.VISIBLE)"),
                 "OBD2 generico PIDs/falhas e apagar confirmado");
 
-        check(mainActivity.contains(
-                        "313c05fa917f451eae848dd361404a85")
+        check(!mainActivity.contains("313c05fa917f451eae848dd361404a85")
                 && mainActivity.contains("loadLocalModel()")
-                && mainActivity.contains("loadOnlineModel()")
-                && mainActivity.contains("showOnlineModel()")
-                && mainActivity.contains("hideOnlineModel()")
-                && mainActivity.contains("onlineReady()")
+                && !mainActivity.contains("loadOnlineModel()")
                 && mainActivity.contains("sandero.local/model3d/index.html")
                 && mainActivity.contains("shouldInterceptRequest")
                 && mainActivity.contains("updateModelMarker()")
@@ -1379,7 +1373,7 @@ public final class ObdParserTest {
                 && mainActivity.contains("tonielpro520 • CC BY 4.0")
                 && !mainActivity.contains("Modelo offline")
                 && !mainActivity.contains("ADDITIONAL_TANK"),
-                "camadas embed sobre GLB local, credito CC-BY, sem rotulo offline/tanque");
+                "somente GLB local sem embed, credito CC-BY, sem rotulo offline/tanque");
         // Auditoria externa 2.7.0: origem/endereco/allowlist.
         check(DdtDefinition.DEFINITION_SOURCE.contains("V42_2A_56_V05")
                 && UchCatalog.DEFINITION_SOURCE.contains(

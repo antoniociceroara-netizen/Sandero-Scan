@@ -90,6 +90,11 @@ const ANCHORS = {
   LOAD:[0.16,0.13,0.30], KNOCK:[0.05,0.02,0.32],
   UCH:[-0.24,0.02,0.10], CABIN:[0,0.10,-0.02]
 };
+let frameQueued=false;
+function queueFrame(){
+  if(frameQueued||!ready||frameFailed)return;
+  frameQueued=true;requestAnimationFrame(frame);
+}
 window.setMarker = function(key, label, state) {
   const pos = ANCHORS[key] || ANCHORS.CABIN;
   marker = {pos:pos, label:label || key, state:state || "SELECTED"};
@@ -98,9 +103,10 @@ window.setMarker = function(key, label, state) {
     : state === "CONFIRMED" ? "confirmed"
     : state === "FAILED" ? "failed" : "";
   markerEl.style.display = "none";
+  queueFrame();
 };
 window.resetCamera = function() {
-  yaw = HOME.yaw; pitch = HOME.pitch; dist = HOME.dist;
+  yaw = HOME.yaw; pitch = HOME.pitch; dist = HOME.dist; queueFrame();
 };
 window.modelReady = function() { return ready; };
 
@@ -294,7 +300,7 @@ async function loadTextures(gltf,bin){
       ||gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
     if(anisoExt)gl.texParameterf(gl.TEXTURE_2D,
       anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,
-      Math.min(16,gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      Math.min(4,gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     URL.revokeObjectURL(url);
     return tex;
    } catch(e) { return null; }
@@ -379,7 +385,7 @@ async function load(){
     }});
   ready=true;
   msg.style.display="none";
-  requestAnimationFrame(frame);
+  queueFrame();
 }
 
 function perspective(fov,aspect,near,far){
@@ -397,7 +403,7 @@ function viewMatrix(){
   return matMul(translate(0,0.06,-dist),
     matMul(rotX(pitch),rotY(yaw)));}
 function resize(){
-  const dpr=Math.min(3,Math.max(2,(window.devicePixelRatio||1)*1.25));
+  const dpr=Math.min(1.75,Math.max(1,window.devicePixelRatio||1));
   const w=Math.round(canvas.clientWidth*dpr),h=Math.round(canvas.clientHeight*dpr);
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   gl.viewport(0,0,w,h);
@@ -409,6 +415,7 @@ function bindAttrib(locIdx,buf,size){
 
 let firstFrameSignaled=false, frameFailed=false;
 function frame(){
+  frameQueued=false;
   if(!ready||frameFailed)return;
   try { drawFrame(); }
   catch(err) {
@@ -421,7 +428,7 @@ function frame(){
     firstFrameSignaled=true;
     try { AndroidLocalModel.localReady(); } catch(e) {}
   }
-  requestAnimationFrame(frame);
+  // Render sob demanda: parado nao consome GPU/CPU em loop.
 }
 function drawFrame(){
   resize();
@@ -499,18 +506,19 @@ canvas.addEventListener("pointermove",e=>{
   if(pointers.size===1){
     yaw+=(e.clientX-prev.x)*0.009;
     pitch=Math.max(-0.15,Math.min(1.15,pitch+(e.clientY-prev.y)*0.006));
+    queueFrame();
   }else if(pointers.size===2){
     const pts=[...pointers.values()];
     const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
     if(lastPinch>0)dist=Math.max(2.30,Math.min(6.8,dist*lastPinch/d));
-    lastPinch=d;
+    lastPinch=d;queueFrame();
   }});
 const endPointer=e=>{pointers.delete(e.pointerId);lastPinch=0;};
 canvas.addEventListener("pointerup",endPointer);
 canvas.addEventListener("pointercancel",endPointer);
 canvas.addEventListener("wheel",e=>{
   e.preventDefault();
-  dist=Math.max(2.30,Math.min(6.8,dist*(e.deltaY>0?1.09:0.92)));},
+  dist=Math.max(2.30,Math.min(6.8,dist*(e.deltaY>0?1.09:0.92)));queueFrame();},
   {passive:false});
 
 canvas.addEventListener("webglcontextlost",e=>{
@@ -528,3 +536,5 @@ load().catch(err=>{
 </script>
 </body>
 </html>
+
+<script>window.addEventListener("resize",function(){queueFrame();});</script>
