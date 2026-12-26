@@ -63,7 +63,9 @@ jobs:
           elif [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && check_key "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS"; then
             MODE="secret"
           else
-            echo "::error::Keystore dos secrets nao abriu ou nao e a mesma chave local."
+            SIZE=$(stat -c%s "$KEYSTORE_PATH")
+            FOUND=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "android" -alias "androiddebugkey" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -1)
+            echo "::error::Keystore dos secrets nao abriu ou nao e a mesma chave local. Tamanho decodificado=${SIZE} bytes (esperado 2666). Fingerprint encontrado=${FOUND:-nenhum}."
             cat /tmp/keytool.err || true
             exit 1
           fi
