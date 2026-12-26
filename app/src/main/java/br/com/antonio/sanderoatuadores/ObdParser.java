@@ -19,19 +19,64 @@ public final class ObdParser {
         return out.toString();
     }
 
-    /** Retorna os bytes apos 41+PID, ou null se a resposta nao contiver esse PID. */
-    public static int[] pidData(String response, int pid) {
-        String hex = cleanHex(response);
-        String marker = String.format(Locale.US, "41%02X", pid);
-        int at = hex.lastIndexOf(marker);
-        if (at < 0) return null;
-        String data = hex.substring(at + marker.length());
-        if ((data.length() & 1) == 1) data = data.substring(0, data.length() - 1);
-        int[] bytes = new int[data.length() / 2];
-        for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = Integer.parseInt(data.substring(i * 2, i * 2 + 2), 16);
+    private static int expectedPidBytes(int pid) {
+        switch (pid) {
+            case 0x00: case 0x20: case 0x40: return 4;
+            case 0x0C: case 0x14: case 0x15: case 0x1F:
+            case 0x21: case 0x42: return 2;
+            default: return 1;
         }
-        return bytes;
+    }
+
+    /**
+     * Retorna os bytes apos 41+PID. Em KWP com cabecalho
+     * (ex.: 84 F1 7A 41 0C 0B B8 FF), valida comprimento e
+     * checksum e prefere a central do motor (7A); checksum e
+     * quadros atrasados de outro PID nunca viram dado. Sem
+     * cabecalho, usa o comprimento exato do PID.
+     */
+    public static int[] pidData(String response, int pid) {
+        if (response == null) return null;
+        int expected = expectedPidBytes(pid);
+        int[] best = null;
+        int bestScore = -1;
+        for (String line : response.split("[\\r\\n]+")) {
+            String hex = cleanHex(line);
+            if ((hex.length() & 1) == 1) hex = hex.substring(0, hex.length() - 1);
+            int byteCount = hex.length() / 2;
+            int[] frame = new int[byteCount];
+            for (int i = 0; i < byteCount; i++) {
+                frame[i] = Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+            }
+            for (int at = 0; at + 1 < byteCount; at++) {
+                if (frame[at] != 0x41 || frame[at + 1] != pid) continue;
+                int available = byteCount - at - 2;
+                if (available < expected
+                        && !((pid == 0x14 || pid == 0x15)
+                                && available == 1)) continue;
+                int score = available >= expected ? 1 : 0;
+                if (at >= 3) {
+                    int format = frame[at - 3];
+                    int target = frame[at - 2];
+                    int source = frame[at - 1];
+                    int length = format & 0x3F;
+                    if ((format & 0xC0) == 0x80 && target == 0xF1
+                            && length == expected + 2
+                            && at + length < byteCount) {
+                        int sum = 0;
+                        for (int i = at - 3; i < at + length; i++) sum += frame[i];
+                        if ((sum & 0xFF) != frame[at + length]) continue;
+                        score = source == 0x7A ? 3 : 2;
+                    }
+                }
+                if (score >= bestScore) {
+                    bestScore = score;
+                    best = new int[Math.min(expected, available)];
+                    System.arraycopy(frame, at + 2, best, 0, best.length);
+                }
+            }
+        }
+        return best;
     }
 
     /**

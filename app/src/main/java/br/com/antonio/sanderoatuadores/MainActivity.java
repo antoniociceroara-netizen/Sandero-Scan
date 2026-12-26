@@ -102,6 +102,7 @@ public final class MainActivity extends Activity {
     private boolean reopenChooserOnResume;
     private String lastBondedError = "";
     private volatile boolean liveRunning;
+    private int liveCycle;
     private volatile boolean busy;
     private String connectorVoltage = "";
     private DdtDefinition.RealTest selectedTest =
@@ -3590,13 +3591,21 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!requireConnected()) return;
+        startLive();
+    }
+
+    /** Leitura continua: OBD2 todo ciclo, V42 a cada 5 ciclos. */
+    private void startLive() {
+        if (liveRunning || !elm.isConnected()) return;
         skipV42 = false;
+        liveCycle = 0;
         liveRunning = true;
-        updateLiveButton();
+        ui.post(this::updateLiveButton);
         io.execute(() -> {
             while (liveRunning && elm.isConnected()) {
                 try {
-                    readSensors();
+                    readSensors(liveCycle % 5 == 0, true);
+                    liveCycle++;
                     ui.post(() -> {
                         updateSensorValues();
                         refreshChart();
@@ -3610,7 +3619,7 @@ public final class MainActivity extends Activity {
                     break;
                 }
                 try {
-                    Thread.sleep(1000);
+                    Thread.sleep(250);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -3666,8 +3675,20 @@ public final class MainActivity extends Activity {
     }
 
     private void readSensors(boolean includeV42) throws IOException {
+        readSensors(includeV42, false);
+    }
+
+    // RPM e sondas primeiro: sao os valores que mudam rapido.
+    private static final int[] LIVE_PID_ORDER = {
+            0x0C, 0x14, 0x15, 0x0B, 0x05, 0x11, 0x0D, 0x04,
+            0x0F, 0x0E, 0x06, 0x07, 0x49, 0x4A, 0x45, 0x4C,
+            0x33, 0x1F, 0x21, 0x2F, 0x42
+    };
+
+    private void readSensors(boolean includeV42, boolean publishEach)
+            throws IOException {
         if (supportedPids == null) supportedPids = discoverPids();
-        for (int pid : DataSnapshot.PIDS) {
+        for (int pid : LIVE_PID_ORDER) {
             if (!supportedPids.isEmpty() && !supportedPids.contains(pid)) {
                 lastValues.remove(pid);
                 continue;
@@ -3676,9 +3697,17 @@ public final class MainActivity extends Activity {
             String response = elm.readObd(cmd, 6000);
             Double value = ObdParser.pidValue(response, pid);
             if (value == null || ObdParser.isNoData(response)) {
-                lastValues.remove(pid);
+                if (!publishEach) lastValues.remove(pid);
             } else {
                 lastValues.put(pid, value);
+            }
+            if (publishEach) {
+                boolean fastPid = pid == 0x0C || pid == 0x14
+                        || pid == 0x15;
+                ui.post(() -> {
+                    updateSensorValues();
+                    if (fastPid) refreshChart();
+                });
             }
         }
         String voltage = elm.safeCommand("ATRV", 3000);
@@ -4099,6 +4128,7 @@ public final class MainActivity extends Activity {
                     refreshChart();
                     showSection(0);
                 });
+                if (carResponded) startLive();
                 appendLog("Conexão: " + firstLine(init.banner)
                         + " • " + firstLine(init.protocol)
                         + " • OBD2 " + init.transport);

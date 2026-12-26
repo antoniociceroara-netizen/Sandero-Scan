@@ -988,6 +988,8 @@ public final class ObdParserTest {
                 && elmClient.contains("\"ATSP3\"")
                 && elmClient.contains("\"686AF1\"")
                 && elmClient.contains("Transporte OBD2 que respondeu")
+                && mainActivity.contains("startLive()")
+                && mainActivity.contains("0x0C, 0x14, 0x15")
                 && mainActivity.contains("elm.readObd(\"010C\"")
                 && mainActivity.contains("elm.readObd(cmd"),
                 "sensores OBD2 reutilizam K-line sem forcar CAN");
@@ -1066,8 +1068,20 @@ public final class ObdParserTest {
                 && !ElmTransport.isUsableResponse("CAN ERROR", "4100"),
                 "OBD2 real A5/4100 e falhas distinguidas");
         check(ObdParser.pidValue(
-                        "010C\r83 F1 7A 41 0C 0C 80 5A", 0x0C) == 800.0,
+                        "010C\r84 F1 7A 41 0C 0C 80 C8", 0x0C) == 800.0,
                 "OBD2 eco/cabecalho/espacos/checksum");
+        check(ObdParser.pidValue(
+                        "SEARCHING...\r84 F1 7A 41 0C 0B B8 FF", 0x0C) == 750.0
+                && ObdParser.pidValue(
+                        "84F17A410C0BB8FF", 0x0C) == 750.0
+                && ObdParser.pidValue(
+                        "84 F1 7A 41 0C 0B B8 00", 0x0C) == null,
+                "RPM 750 KWP cabecalho/checksum valido");
+        check(Math.abs(ObdParser.pidValue(
+                        "84 F1 7A 41 14 5A 80 1E", 0x14) - 0.45) < 0.001
+                && Math.abs(ObdParser.pidValue(
+                        "84 F1 7A 41 15 5A 80 1F", 0x15) - 0.45) < 0.001,
+                "sondas 0114/0115 KWP cabecalho/checksum");
         String identKwp = "2180\r9A F1 7A 61 80 31 32 33 34 35 06 "
                 + "50 49 56 36 37 38 39 30 00 2A 00 99 00 00 01 01 01 00 7F";
         check(DdtDefinition.parseIdentification(identKwp) != null
