@@ -1,0 +1,11 @@
+build/
+dist/
+tools/
+preview/
+base-inspecao/
+programa-inspecao/
+update-hosting/
+*.keystore
+*.jks
+*.apk
+*.idsig
