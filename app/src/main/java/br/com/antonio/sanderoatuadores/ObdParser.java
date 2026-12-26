@@ -1,0 +1,190 @@
+package br.com.antonio.sanderoatuadores;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Parser puro (testavel na JVM) para respostas textuais do ELM327. */
+public final class ObdParser {
+    private ObdParser() {}
+
+    public static String cleanHex(String response) {
+        if (response == null) return "";
+        String upper = response.toUpperCase(Locale.US);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < upper.length(); i++) {
+            char c = upper.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Retorna os bytes apos 41+PID, ou null se a resposta nao contiver esse PID. */
+    public static int[] pidData(String response, int pid) {
+        String hex = cleanHex(response);
+        String marker = String.format(Locale.US, "41%02X", pid);
+        int at = hex.indexOf(marker);
+        if (at < 0) return null;
+        String data = hex.substring(at + marker.length());
+        if ((data.length() & 1) == 1) data = data.substring(0, data.length() - 1);
+        int[] bytes = new int[data.length() / 2];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = Integer.parseInt(data.substring(i * 2, i * 2 + 2), 16);
+        }
+        return bytes;
+    }
+
+    /**
+     * PIDs suportados na faixa iniciada em base (0x00, 0x20, 0x40),
+     * unindo as respostas de todas as centrais. Null se ilegivel.
+     */
+    public static java.util.Set<Integer> supportedPids(String response,
+                                                       int base) {
+        if (response == null) return null;
+        java.util.Set<Integer> pids = null;
+        String marker = String.format(Locale.US, "41%02X", base);
+        for (String line : response.split("[\\r\\n]+")) {
+            String hex = cleanHex(line);
+            int at = hex.indexOf(marker);
+            if (at < 0 || at + 12 > hex.length()) continue;
+            long mask = Long.parseLong(hex.substring(at + 4, at + 12), 16);
+            if (pids == null) pids = new java.util.HashSet<>();
+            for (int i = 0; i < 32; i++) {
+                if ((mask & (0x80000000L >>> i)) != 0) pids.add(base + i + 1);
+            }
+        }
+        return pids;
+    }
+
+    public static Double pidValue(String response, int pid) {
+        int[] b = pidData(response, pid);
+        if (b == null || b.length == 0) return null;
+        switch (pid) {
+            case 0x04: // carga calculada %
+            case 0x11: // posicao da borboleta %
+            case 0x49: // pedal do acelerador D %
+            case 0x4A: // pedal do acelerador E %
+            case 0x45: // borboleta relativa %
+            case 0x4C: // borboleta comandada %
+            case 0x2F: // nivel de combustivel %
+                return b[0] * 100.0 / 255.0;
+            case 0x05: // temperatura do liquido C
+            case 0x0F: // temperatura do ar C
+                return (double) (b[0] - 40);
+            case 0x06: // ajuste curto %
+            case 0x07: // ajuste longo %
+                return (b[0] - 128) * 100.0 / 128.0;
+            case 0x0B: // MAP kPa
+            case 0x33: // pressao barometrica kPa
+                return (double) b[0];
+            case 0x1F: // tempo desde partida s
+            case 0x21: // distancia com MIL acesa km
+                if (b.length < 2) return null;
+                return (double) ((b[0] << 8) + b[1]);
+            case 0x0C: // RPM
+                if (b.length < 2) return null;
+                return ((b[0] << 8) + b[1]) / 4.0;
+            case 0x0D: // velocidade km/h
+                return (double) b[0];
+            case 0x0E: // avanco graus
+                return b[0] / 2.0 - 64.0;
+            case 0x14: // sonda banco1 sensor1 V (primeiro byte)
+            case 0x15: // sonda banco1 sensor2 V (primeiro byte)
+                return b[0] / 200.0;
+            case 0x42: // tensao do modulo V
+                if (b.length < 2) return null;
+                return ((b[0] << 8) + b[1]) / 1000.0;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Le DTCs de respostas dos modos 03 (confirmadas, prefixo 43) e
+     * 07 (pendentes, prefixo 47). Aceita o formato CAN com contagem
+     * (43 01 03 35) e o formato K-line sem contagem (43 03 35 00 00).
+     */
+    public static List<String> dtcs(String response, int mode) {
+        List<String> result = new ArrayList<>();
+        if (response == null) return result;
+        String prefix = mode == 0x07 ? "47" : "43";
+        for (String rawLine : response.toUpperCase(Locale.US).split("[\\r\\n]+")) {
+            String hex = cleanHex(rawLine);
+            int at = hex.indexOf(prefix);
+            if (at < 0) continue;
+            // Evita confundir o eco do comando (03/07) com resposta: exige prefixo.
+            String data = hex.substring(at + 2);
+            if ((data.length() & 1) == 1) data = data.substring(0, data.length() - 1);
+            int byteCount = data.length() / 2;
+            int startByte = 0;
+            if (byteCount >= 3) {
+                int count = Integer.parseInt(data.substring(0, 2), 16);
+                // Formato com contagem: sobram exatamente count*2 bytes.
+                if (count > 0 && count <= 20 && byteCount - 1 == count * 2) {
+                    startByte = 1;
+                }
+            }
+            for (int i = startByte; i + 1 < byteCount; i += 2) {
+                int hi = Integer.parseInt(data.substring(i * 2, i * 2 + 2), 16);
+                int lo = Integer.parseInt(data.substring(i * 2 + 2, i * 2 + 4), 16);
+                if (hi == 0 && lo == 0) continue;
+                result.add(decodeDtc(hi, lo));
+            }
+        }
+        return result;
+    }
+
+    public static String decodeDtc(int hi, int lo) {
+        char[] systems = {'P', 'C', 'B', 'U'};
+        char system = systems[(hi >> 6) & 0x03];
+        int digit1 = (hi >> 4) & 0x03;
+        int digit2 = hi & 0x0F;
+        return String.format(Locale.US, "%c%d%X%02X", system, digit1, digit2, lo);
+    }
+
+    public static boolean isNoData(String response) {
+        if (response == null) return true;
+        String r = response.toUpperCase(Locale.US);
+        return r.contains("NO DATA") || r.contains("UNABLE TO CONNECT")
+                || r.contains("BUS INIT") && r.contains("ERROR")
+                || r.contains("STOPPED") || r.trim().isEmpty();
+    }
+
+    public static String describeDtc(String code) {
+        if (code == null) return "";
+        switch (code) {
+            case "P0105": return "Circuito do sensor MAP/barometrico";
+            case "P0110": return "Circuito do sensor de temperatura do ar";
+            case "P0115": return "Circuito do sensor de temperatura do motor";
+            case "P0120": return "Circuito do sensor de posicao da borboleta";
+            case "P0130": return "Circuito da sonda lambda (banco 1, sensor 1)";
+            case "P0135": return "Aquecedor da sonda lambda (banco 1, sensor 1)";
+            case "P0136": return "Circuito da sonda lambda (banco 1, sensor 2, pos-catalisador)";
+            case "P0141": return "Aquecedor da sonda lambda (banco 1, sensor 2)";
+            case "P0230": return "Circuito primario do rele da bomba de combustivel";
+            case "P0170": return "Ajuste de combustivel fora da faixa";
+            case "P0201": return "Circuito do injetor do cilindro 1";
+            case "P0202": return "Circuito do injetor do cilindro 2";
+            case "P0203": return "Circuito do injetor do cilindro 3";
+            case "P0204": return "Circuito do injetor do cilindro 4";
+            case "P0300": return "Falha de combustao aleatoria/multipla";
+            case "P0301": return "Falha de combustao no cilindro 1";
+            case "P0302": return "Falha de combustao no cilindro 2";
+            case "P0303": return "Falha de combustao no cilindro 3";
+            case "P0304": return "Falha de combustao no cilindro 4";
+            case "P0335": return "Circuito do sensor de rotacao (CKP)";
+            case "P0340": return "Circuito do sensor de fase/comando";
+            case "P0351": return "Circuito da bobina de ignicao A";
+            case "P0352": return "Circuito da bobina de ignicao B";
+            case "P0443": return "Valvula de purga do canister (EVAP)";
+            case "P0444": return "Valvula de purga do canister aberta (EVAP)";
+            case "P0445": return "Valvula de purga do canister em curto (EVAP)";
+            case "P2120": return "Circuito do sensor do pedal do acelerador D";
+            case "P2125": return "Circuito do sensor do pedal do acelerador E";
+            case "P0500": return "Sensor de velocidade do veiculo";
+            case "P0560": return "Tensao do sistema fora da faixa";
+            case "P0606": return "Processador da central de injecao";
+            default: return "Sem descrição";
+        }
+    }
+}

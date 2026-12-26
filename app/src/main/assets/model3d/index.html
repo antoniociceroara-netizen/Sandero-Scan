@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Modelo 3D</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e9e9e6;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #stage{position:absolute;inset:0;background:
+    radial-gradient(ellipse 82% 16% at 50% 82%,rgba(35,38,42,.42),rgba(35,38,42,0) 70%),
+    radial-gradient(ellipse 95% 58% at 50% 30%,rgba(255,255,255,.95),rgba(255,255,255,0) 72%),
+    linear-gradient(180deg,#f4f4f1 0%,#e7e7e3 55%,#cfcfca 78%,#bdbdb7 100%)}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #marker{position:absolute;left:50%;top:40%;transform:translate(-50%,-100%);
+    pointer-events:none;display:none;align-items:center;gap:6px;
+    padding:5px 9px;border-radius:999px;border:2px solid #38bdf8;
+    background:rgba(8,47,73,.92);color:#fff;font-size:12px;font-weight:700;
+    white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+  #marker::after{content:"";position:absolute;left:50%;top:100%;
+    transform:translateX(-50%);border:6px solid transparent;
+    border-top-color:#38bdf8}
+  #dot{width:9px;height:9px;border-radius:50%;background:#38bdf8;flex:none}
+  #marker.running{border-color:#f59e0b;background:rgba(120,53,15,.94)}
+  #marker.running::after{border-top-color:#f59e0b}
+  #marker.running #dot{background:#f59e0b;animation:pulse .7s infinite alternate}
+  #marker.confirmed{border-color:#22c55e;background:rgba(5,46,22,.94)}
+  #marker.confirmed::after{border-top-color:#22c55e}
+  #marker.confirmed #dot{background:#22c55e}
+  #marker.failed{border-color:#ef4444;background:rgba(69,10,10,.94)}
+  #marker.failed::after{border-top-color:#ef4444}
+  #marker.failed #dot{background:#ef4444}
+  @keyframes pulse{from{transform:scale(.75);opacity:.65}to{transform:scale(1.35);opacity:1}}
+  #msg{position:absolute;left:0;right:0;top:46%;text-align:center;color:#475569;
+    font-size:14px;font-weight:600;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <div id="marker"><span id="dot"></span><span id="markerLabel"></span></div>
+  <div id="msg">Carregando modelo 3D…</div>
+</div>
+<script>
+"use strict";
+/* Visualizador glTF/GLB local, sem rede e sem biblioteca externa.
+   Suporta o subconjunto usado pelo modelo embutido: malhas triangulares,
+   POSITION/NORMAL/TEXCOORD_0, índices, materiais PBR baseColor,
+   texturas PNG e transformações de nós. */
+const canvas = document.getElementById("gl");
+const msg = document.getElementById("msg");
+const markerEl = document.getElementById("marker");
+const markerLabel = document.getElementById("markerLabel");
+let gl = null;
+try { gl = canvas.getContext("webgl2", {alpha:true, antialias:true,
+  powerPreference:"high-performance", depth:true, stencil:false}); } catch(e) {}
+const isGL2 = !!gl;
+if (!gl) {
+  try { gl = canvas.getContext("webgl", {alpha:true, antialias:true,
+    powerPreference:"high-performance", depth:true, stencil:false}); } catch(e) {}
+}
+if (!gl) {
+  try { gl = canvas.getContext("experimental-webgl", {alpha:true,
+    antialias:true, depth:true, stencil:false}); } catch(e) {}
+}
+if (gl && !isGL2) gl.getExtension("OES_element_index_uint");
+
+let yaw = -0.68, pitch = 0.28, dist = 3.10;
+const HOME = {yaw:yaw, pitch:pitch, dist:dist};
+let prims = [], center = [0,0,0], modelScale = 1, ready = false;
+let marker = null; // {pos:[x,y,z] normalizado, label, state}
+
+/* Âncoras no espaço normalizado do modelo:
+   x = largura, y = altura, z = comprimento (frente em +z). */
+const ANCHORS = {
+  INJECTOR_1:[-0.18,0.10,0.34], INJECTOR_2:[-0.06,0.10,0.34],
+  INJECTOR_3:[0.06,0.10,0.34],  INJECTOR_4:[0.18,0.10,0.34],
+  FUEL_PUMP:[0.10,-0.16,-0.36], CANISTER:[-0.24,0.02,0.38],
+  THROTTLE:[0.16,0.13,0.30],    FAN_LOW:[0,0.02,0.47],
+  FAN_HIGH:[0,0.02,0.47],       AC_RELAY:[-0.28,0.06,0.36],
+  PTC_1:[-0.10,0.08,0.10],      PTC_2:[0,0.08,0.10],
+  PTC_3:[0.10,0.08,0.10],
+  RPM:[-0.20,0.02,0.28], SPEED:[-0.24,-0.18,0.30],
+  COOLANT:[0.22,0.08,0.40], INTAKE:[0.24,0.12,0.26],
+  THROTTLE_SENSOR:[0.16,0.13,0.30], PEDAL:[-0.18,-0.10,0.10],
+  MAP:[0.02,0.14,0.32], LAMBDA1:[0.10,-0.08,0.36],
+  LAMBDA2:[0.10,-0.20,0.02], VOLTAGE:[-0.26,0.08,0.38],
+  FUEL_TRIM:[0,0.10,0.34], TIMING:[-0.22,0.06,0.34],
+  LOAD:[0.16,0.13,0.30], KNOCK:[0.05,0.02,0.32],
+  UCH:[-0.24,0.02,0.10], CABIN:[0,0.10,-0.02]
+};
+window.setMarker = function(key, label, state) {
+  const pos = ANCHORS[key] || ANCHORS.CABIN;
+  marker = {pos:pos, label:label || key, state:state || "SELECTED"};
+  markerLabel.textContent = marker.label;
+  markerEl.className = state === "RUNNING" ? "running"
+    : state === "CONFIRMED" ? "confirmed"
+    : state === "FAILED" ? "failed" : "";
+  markerEl.style.display = "none";
+};
+window.resetCamera = function() {
+  yaw = HOME.yaw; pitch = HOME.pitch; dist = HOME.dist;
+};
+window.modelReady = function() { return ready; };
+
+function matIdentity(){return new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);}
+function matMul(a,b){const o=new Float32Array(16);
+  for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;
+    for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o;}
+function matTRS(t,r,s){
+  const[x,y,z,w]=r,sx=s[0],sy=s[1],sz=s[2];
+  const x2=x+x,y2=y+y,z2=z+z,xx=x*x2,xy=x*y2,xz=x*z2,yy=y*y2,yz=y*z2,zz=z*z2,
+        wx=w*x2,wy=w*y2,wz=w*z2;
+  return new Float32Array([
+    (1-(yy+zz))*sx,(xy+wz)*sx,(xz-wy)*sx,0,
+    (xy-wz)*sy,(1-(xx+zz))*sy,(yz+wx)*sy,0,
+    (xz+wy)*sz,(yz-wx)*sz,(1-(xx+yy))*sz,0,
+    t[0],t[1],t[2],1]);}
+function nodeMatrix(n){
+  if(n.matrix)return new Float32Array(n.matrix);
+  return matTRS(n.translation||[0,0,0],n.rotation||[0,0,0,1],n.scale||[1,1,1]);}
+function xform(m,p){return[
+  m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],
+  m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],
+  m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];}
+
+const VS = `
+attribute vec3 aPos; attribute vec3 aNor; attribute vec2 aUv;
+uniform mat4 uMvp; uniform mat4 uModel;
+varying vec3 vNor; varying vec2 vUv; varying vec3 vWorld;
+void main(){
+  vec4 wp = uModel * vec4(aPos,1.0);
+  vWorld = wp.xyz;
+  vNor = normalize(mat3(uModel[0].xyz,uModel[1].xyz,uModel[2].xyz) * aNor);
+  vUv = aUv;
+  gl_Position = uMvp * vec4(aPos,1.0);
+}`;
+const FS = `
+precision highp float;
+uniform vec4 uColor; uniform sampler2D uTex; uniform float uUseTex;
+uniform float uMetal; uniform float uRough;
+varying vec3 vNor; varying vec2 vUv; varying vec3 vWorld;
+vec3 aces(vec3 x){
+  return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);
+}
+vec3 envColor(vec3 r){
+  float h = clamp(r.y*0.5+0.5, 0.0, 1.0);
+  vec3 col = mix(vec3(0.16,0.17,0.18), vec3(0.72,0.76,0.80), smoothstep(0.18,0.52,h));
+  col = mix(col, vec3(1.05,1.06,1.05), smoothstep(0.52,0.92,h));
+  float softbox = pow(max(0.0, 1.0-abs(r.x+0.35)*1.6), 3.0)
+    * smoothstep(0.45,0.75,h);
+  float strip = pow(max(0.0, 1.0-abs(r.z-0.55)*2.2), 4.0)
+    * smoothstep(0.35,0.65,h);
+  return col + softbox*vec3(0.55) + strip*vec3(0.35,0.38,0.42);
+}
+void main(){
+  vec4 base = uColor;
+  if(uUseTex > 0.5) base *= texture2D(uTex, vUv);
+  bool glass = base.a < 0.92;
+  vec3 albedo = pow(max(base.rgb, vec3(0.0)), vec3(2.2));
+  if(glass) albedo *= 0.08;
+  float lumA = dot(albedo, vec3(0.2126,0.7152,0.0722));
+  if(!glass)
+    albedo *= mix(1.0, 0.52, smoothstep(0.30, 0.72, lumA));
+  vec3 n = normalize(vNor);
+  if(!gl_FrontFacing) n = -n;
+  vec3 viewDir = normalize(vec3(0.0,0.10,1.0) - vWorld);
+  vec3 keyDir = normalize(vec3(-0.45,0.85,0.65));
+  vec3 fillDir = normalize(vec3(0.75,0.25,0.45));
+  float key = max(dot(n,keyDir),0.0);
+  float fill = max(dot(n,fillDir),0.0);
+  float hemi = 0.50 + 0.50*n.y;
+  float rough = glass ? 0.08 : clamp(uRough*0.42, 0.10, 0.55);
+  float fres = pow(1.0-max(dot(n,viewDir),0.0), 5.0);
+  vec3 refl = reflect(-viewDir, n);
+  vec3 env = envColor(refl);
+  float envStrength = glass ? 0.55 : mix(0.22, 0.50, clamp(uMetal,0.0,1.0));
+  float shininess = mix(180.0, 36.0, rough);
+  vec3 hv = normalize(keyDir+viewDir);
+  float spec = pow(max(dot(n,hv),0.0),shininess)
+    * mix(0.35, 0.90, 1.0-rough);
+  vec3 hv2 = normalize(fillDir+viewDir);
+  float spec2 = pow(max(dot(n,hv2),0.0),shininess*0.55)*0.28;
+  vec3 light = vec3(0.52,0.54,0.56)*hemi
+    + vec3(1.08,1.04,0.96)*key
+    + vec3(0.30,0.34,0.40)*fill;
+  float groundAO = mix(0.55, 1.0, smoothstep(-0.42,0.05,vWorld.y));
+  vec3 envTint = glass ? vec3(1.0)
+    : mix(vec3(1.0), albedo*1.6, 0.45);
+  vec3 col = albedo*light*groundAO
+    + env*(envStrength*(0.25+0.75*fres))*envTint
+    + (spec+spec2)*vec3(1.0,0.99,0.96);
+  col = aces(col*0.84);
+  col = pow(col, vec3(1.0/2.2));
+  float lum = dot(col, vec3(0.2126,0.7152,0.0722));
+  col = clamp(mix(vec3(lum), col, 1.16), 0.0, 1.0);
+  col = clamp((col-0.5)*1.10+0.5, 0.0, 1.0);
+  float alpha = glass ? max(base.a, 0.90) : base.a;
+  gl_FragColor = vec4(col, alpha);
+}`;
+
+const FS_SIMPLE = `
+precision highp float;
+uniform vec4 uColor; uniform sampler2D uTex; uniform float uUseTex;
+uniform float uMetal; uniform float uRough;
+varying vec3 vNor; varying vec2 vUv; varying vec3 vWorld;
+void main(){
+  vec4 base = uColor;
+  if(uUseTex > 0.5) base *= texture2D(uTex, vUv);
+  vec3 n = normalize(vNor);
+  if(!gl_FrontFacing) n = -n;
+  float key = max(dot(n, normalize(vec3(-0.45,0.85,0.65))), 0.0);
+  float fill = max(dot(n, normalize(vec3(0.75,0.25,0.45))), 0.0);
+  vec3 col = base.rgb * (0.42 + 0.62*key + 0.22*fill)
+    + vec3(0.10) * pow(1.0-max(dot(n,vec3(0.0,0.0,1.0)),0.0), 3.0);
+  gl_FragColor = vec4(clamp(col,0.0,1.0), base.a);
+}`;
+function shader(type,src){
+  const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))
+    throw new Error(gl.getShaderInfoLog(s));
+  return s;}
+let prog, loc={};
+function buildProgram(fsSrc){
+  const pr=gl.createProgram();
+  gl.attachShader(pr,shader(gl.VERTEX_SHADER,VS));
+  gl.attachShader(pr,shader(gl.FRAGMENT_SHADER,fsSrc));
+  gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))
+    throw new Error(gl.getProgramInfoLog(pr));
+  return pr;
+}
+function initGL(){
+  try { prog=buildProgram(FS); }
+  catch(e) { prog=buildProgram(FS_SIMPLE); }
+  gl.useProgram(prog);
+  for(const n of["aPos","aNor","aUv"])loc[n]=gl.getAttribLocation(prog,n);
+  for(const n of["uMvp","uModel","uColor","uTex","uUseTex","uMetal","uRough"])
+    loc[n]=gl.getUniformLocation(prog,n);
+  gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+}
+
+function accessorArray(gltf,bin,index){
+  const a=gltf.accessors[index],bv=gltf.bufferViews[a.bufferView];
+  const types={5120:Int8Array,5121:Uint8Array,5122:Int16Array,
+    5123:Uint16Array,5125:Uint32Array,5126:Float32Array};
+  const ncomp={SCALAR:1,VEC2:2,VEC3:3,VEC4:4}[a.type];
+  const T=types[a.componentType];
+  const start=(bv.byteOffset||0)+(a.byteOffset||0);
+  const stride=bv.byteStride||0;
+  if(!stride||stride===T.BYTES_PER_ELEMENT*ncomp)
+    return new T(bin,start,a.count*ncomp);
+  const out=new T(a.count*ncomp);
+  const src=new DataView(bin);
+  const read={1:'getInt8',2:'getUint8'}; // fallback genérico abaixo
+  for(let i=0;i<a.count;i++)for(let c=0;c<ncomp;c++){
+    const off=start+i*stride+c*T.BYTES_PER_ELEMENT;
+    out[i*ncomp+c]=T===Float32Array?src.getFloat32(off,true)
+      :T===Uint32Array?src.getUint32(off,true)
+      :T===Uint16Array?src.getUint16(off,true)
+      :T===Int16Array?src.getInt16(off,true)
+      :T===Uint8Array?src.getUint8(off):src.getInt8(off);}
+  return out;
+}
+function makeBuffer(target,data){
+  const b=gl.createBuffer();gl.bindBuffer(target,b);
+  gl.bufferData(target,data,gl.STATIC_DRAW);return b;}
+
+async function loadTextures(gltf,bin){
+  // Texturas em paralelo: preload mais rapido, ordem preservada.
+  return Promise.all((gltf.images||[]).map(async img=>{
+   try {
+    const bv=gltf.bufferViews[img.bufferView];
+    const s=bv.byteOffset||0;
+    const blob=new Blob([bin.slice(s,s+bv.byteLength)],
+      {type:img.mimeType||"image/png"});
+    const url=URL.createObjectURL(blob);
+    const el=new Image();
+    await new Promise((res,rej)=>{el.onload=res;el.onerror=rej;el.src=url;});
+    const tex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,el);
+    const pot=isGL2||((el.width&(el.width-1))===0&&(el.height&(el.height-1))===0);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,pot?gl.REPEAT:gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,pot?gl.REPEAT:gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,
+      pot?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
+    if(pot)gl.generateMipmap(gl.TEXTURE_2D);
+    const anisoExt=gl.getExtension("EXT_texture_filter_anisotropic")
+      ||gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
+    if(anisoExt)gl.texParameterf(gl.TEXTURE_2D,
+      anisoExt.TEXTURE_MAX_ANISOTROPY_EXT,
+      Math.min(16,gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    URL.revokeObjectURL(url);
+    return tex;
+   } catch(e) { return null; }
+  }));
+}
+
+async function load(){
+  if(!gl)throw new Error("WebGL indisponível");
+  initGL();
+  const resp=await fetch("sandero.glb");
+  if(!resp.ok)throw new Error("GLB "+resp.status);
+  const buf=await resp.arrayBuffer();
+  const dv=new DataView(buf);
+  if(dv.getUint32(0,true)!==0x46546C67)throw new Error("GLB inválido");
+  let off=12,gltf=null,bin=null;
+  while(off<buf.byteLength){
+    const len=dv.getUint32(off,true),type=dv.getUint32(off+4,true);off+=8;
+    const chunk=buf.slice(off,off+len);off+=len;
+    if(type===0x4E4F534A)gltf=JSON.parse(new TextDecoder().decode(chunk));
+    else if(type===0x004E4942)bin=chunk;
+  }
+  if(!gltf||!bin)throw new Error("GLB incompleto");
+  const textures=await loadTextures(gltf,bin);
+  // matrizes mundiais dos nós
+  const world=new Array(gltf.nodes.length);
+  const walk=(i,parent)=>{
+    world[i]=matMul(parent,nodeMatrix(gltf.nodes[i]));
+    for(const c of gltf.nodes[i].children||[])walk(c,world[i]);};
+  const scene=gltf.scenes[gltf.scene||0];
+  for(const i of scene.nodes)walk(i,matIdentity());
+  // limites para centralizar/escalar
+  const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];
+  gltf.nodes.forEach((node,ni)=>{
+    if(node.mesh===undefined)return;
+    for(const pr of gltf.meshes[node.mesh].primitives){
+      const a=gltf.accessors[pr.attributes.POSITION];
+      if(!a.min||!a.max)continue;
+      for(const x of[a.min[0],a.max[0]])for(const y of[a.min[1],a.max[1]])
+      for(const z of[a.min[2],a.max[2]]){
+        const p=xform(world[ni],[x,y,z]);
+        for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],p[k]);mx[k]=Math.max(mx[k],p[k]);}
+      }
+    }});
+  center=[(mn[0]+mx[0])/2,(mn[1]+mx[1])/2,(mn[2]+mx[2])/2];
+  modelScale=2/Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);
+  prims=[];
+  gltf.nodes.forEach((node,ni)=>{
+    if(node.mesh===undefined)return;
+    for(const pr of gltf.meshes[node.mesh].primitives){
+      const pos=accessorArray(gltf,bin,pr.attributes.POSITION);
+      const nor=accessorArray(gltf,bin,pr.attributes.NORMAL);
+      const uv=pr.attributes.TEXCOORD_0!==undefined
+        ?accessorArray(gltf,bin,pr.attributes.TEXCOORD_0)
+        :new Float32Array(pos.length/3*2);
+      let idx=null,count=pos.length/3;
+      if(pr.indices!==undefined){
+        idx=accessorArray(gltf,bin,pr.indices);count=idx.length;}
+      const mat=(gltf.materials||[])[pr.material]||{};
+      const pbr=mat.pbrMetallicRoughness||{};
+      const texIdx=pbr.baseColorTexture?pbr.baseColorTexture.index:-1;
+      // centroide para ordenar transparência
+      const a=gltf.accessors[pr.attributes.POSITION];
+      const c=a.min&&a.max?xform(world[ni],
+        [(a.min[0]+a.max[0])/2,(a.min[1]+a.max[1])/2,(a.min[2]+a.max[2])/2])
+        :center.slice();
+      prims.push({
+        model:world[ni],
+        posBuf:makeBuffer(gl.ARRAY_BUFFER,pos),
+        norBuf:makeBuffer(gl.ARRAY_BUFFER,nor),
+        uvBuf:makeBuffer(gl.ARRAY_BUFFER,uv),
+        idxBuf:idx?makeBuffer(gl.ELEMENT_ARRAY_BUFFER,idx):null,
+        idxType:idx?(idx instanceof Uint32Array?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT):0,
+        count:count,
+        color:pbr.baseColorFactor||[1,1,1,1],
+        metal:pbr.metallicFactor!==undefined?pbr.metallicFactor:1,
+        rough:pbr.roughnessFactor!==undefined?pbr.roughnessFactor:1,
+        tex:texIdx>=0?(textures[texIdx]||null):null,
+        blend:mat.alphaMode==="BLEND",
+        centroid:[(c[0]-center[0])*modelScale,(c[1]-center[1])*modelScale,
+                  (c[2]-center[2])*modelScale]
+      });
+    }});
+  ready=true;
+  msg.style.display="none";
+  requestAnimationFrame(frame);
+}
+
+function perspective(fov,aspect,near,far){
+  const f=1/Math.tan(fov/2),o=new Float32Array(16);
+  o[0]=f/aspect;o[5]=f;o[10]=(far+near)/(near-far);o[11]=-1;
+  o[14]=2*far*near/(near-far);return o;}
+function rotX(a){const c=Math.cos(a),s=Math.sin(a);
+  return new Float32Array([1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1]);}
+function rotY(a){const c=Math.cos(a),s=Math.sin(a);
+  return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]);}
+function translate(x,y,z){const o=matIdentity();o[12]=x;o[13]=y;o[14]=z;return o;}
+function scaleM(s){const o=matIdentity();o[0]=s;o[5]=s;o[10]=s;return o;}
+
+function viewMatrix(){
+  return matMul(translate(0,0.06,-dist),
+    matMul(rotX(pitch),rotY(yaw)));}
+function resize(){
+  const dpr=Math.min(3,Math.max(2,(window.devicePixelRatio||1)*1.25));
+  const w=Math.round(canvas.clientWidth*dpr),h=Math.round(canvas.clientHeight*dpr);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  gl.viewport(0,0,w,h);
+}
+function bindAttrib(locIdx,buf,size){
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.enableVertexAttribArray(locIdx);
+  gl.vertexAttribPointer(locIdx,size,gl.FLOAT,false,0,0);}
+
+let firstFrameSignaled=false, frameFailed=false;
+function frame(){
+  if(!ready||frameFailed)return;
+  try { drawFrame(); }
+  catch(err) {
+    frameFailed=true; ready=false;
+    console.error(err);
+    try { AndroidLocalModel.localError(String(err&&err.message||err)); } catch(e) {}
+    return;
+  }
+  if(!firstFrameSignaled){
+    firstFrameSignaled=true;
+    try { AndroidLocalModel.localReady(); } catch(e) {}
+  }
+  requestAnimationFrame(frame);
+}
+function drawFrame(){
+  resize();
+  const aspect=canvas.width/Math.max(1,canvas.height);
+  const proj=perspective(0.42,aspect,0.05,50);
+  const view=viewMatrix();
+  // A matriz raiz do GLB ja converte o modelo para y para cima
+  // (rodas embaixo, teto em cima). Nao inverter y/z: inverter
+  // deixava o carro de cabeca para baixo, com as rodas para cima.
+  const norm=matMul(scaleM(modelScale),
+    translate(-center[0],-center[1],-center[2]));
+  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  const depthOf=p=>{
+    const v=xform(view,p.centroid);return v[2];};
+  const ordered=prims.slice().sort((a,b)=>{
+    if(a.blend!==b.blend)return a.blend?1:-1;
+    return depthOf(a)-depthOf(b);});
+  for(const p of ordered){
+    const model=matMul(view,matMul(norm,p.model));
+    const mvp=matMul(proj,model);
+    gl.uniformMatrix4fv(loc.uMvp,false,mvp);
+    gl.uniformMatrix4fv(loc.uModel,false,model);
+    gl.uniform4fv(loc.uColor,p.color);
+    gl.uniform1f(loc.uUseTex,p.tex?1:0);
+    gl.uniform1f(loc.uMetal,p.metal);
+    gl.uniform1f(loc.uRough,p.rough);
+    if(p.tex){gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,p.tex);gl.uniform1i(loc.uTex,0);}
+    gl.depthMask(!p.blend);
+    bindAttrib(loc.aPos,p.posBuf,3);
+    bindAttrib(loc.aNor,p.norBuf,3);
+    bindAttrib(loc.aUv,p.uvBuf,2);
+    if(p.idxBuf){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,p.idxBuf);
+      gl.drawElements(gl.TRIANGLES,p.count,p.idxType,0);}
+    else gl.drawArrays(gl.TRIANGLES,0,p.count);
+  }
+  gl.depthMask(true);
+  updateMarker(proj,view);
+}
+let lastMarkerSent="";
+function sendMarker(x,y,visible){
+  const key=visible?x.toFixed(3)+","+y.toFixed(3):"hidden";
+  if(key===lastMarkerSent)return;
+  lastMarkerSent=key;
+  try{AndroidLocalModel.markerPosition(x,y,visible);}catch(e){}
+}
+function updateMarker(proj,view){
+  markerEl.style.display="none";
+  if(!marker){sendMarker(0,0,false);return;}
+  const p=marker.pos;
+  const v=xform(view,p);
+  const clip=xform(proj,v);
+  const w=proj[11]*v[2]+proj[15];
+  if(w<=0){sendMarker(0,0,false);return;}
+  const nx=clip[0]/w,ny=clip[1]/w;
+  if(nx<-1.05||nx>1.05||ny<-1.05||ny>1.05){
+    sendMarker(0,0,false);return;}
+  // Pino nativo projetado: acompanha rotacao e zoom da camera.
+  sendMarker(nx*0.5+0.5,-ny*0.5+0.5,true);
+}
+
+/* Toque: arrastar gira, pinça amplia. */
+const pointers=new Map();let lastPinch=0;
+canvas.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
+canvas.addEventListener("gesturestart",e=>e.preventDefault());
+canvas.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});});
+canvas.addEventListener("pointermove",e=>{
+  if(!pointers.has(e.pointerId))return;
+  e.preventDefault();
+  const prev=pointers.get(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pointers.size===1){
+    yaw+=(e.clientX-prev.x)*0.009;
+    pitch=Math.max(-0.15,Math.min(1.15,pitch+(e.clientY-prev.y)*0.006));
+  }else if(pointers.size===2){
+    const pts=[...pointers.values()];
+    const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    if(lastPinch>0)dist=Math.max(2.30,Math.min(6.8,dist*lastPinch/d));
+    lastPinch=d;
+  }});
+const endPointer=e=>{pointers.delete(e.pointerId);lastPinch=0;};
+canvas.addEventListener("pointerup",endPointer);
+canvas.addEventListener("pointercancel",endPointer);
+canvas.addEventListener("wheel",e=>{
+  e.preventDefault();
+  dist=Math.max(2.30,Math.min(6.8,dist*(e.deltaY>0?1.09:0.92)));},
+  {passive:false});
+
+canvas.addEventListener("webglcontextlost",e=>{
+  e.preventDefault(); ready=false;
+  try { AndroidLocalModel.localError("contexto WebGL perdido"); } catch(x) {}
+});
+window.addEventListener("error",function(e){
+  try { AndroidLocalModel.localError(String(e.message||e.error||"erro")); } catch(x) {}
+});
+load().catch(err=>{
+  msg.textContent="Carregando modelo 3D…";
+  console.error(err);
+  try { AndroidLocalModel.localError(String(err&&err.message||err)); } catch(e) {}
+});
+</script>
+</body>
+</html>
