@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- EXEMPLO FICTICIO apenas para testar o leitor do aplicativo.
+     Bytes inventados, sem relacao com o carro. Nunca habilita teste real. -->
+<DDT>
+  <Target Name="EXEMPLO FICTICIO Valeo V42 D4D Sandero" Protocol="CAN"
+          Baudrate="500000" CANSendAddress="7E0" CANReceiveAddress="7E8">
+    <AutoIdent DiagVersion="06" Supplier="EXEMPLO" Soft="FICTICIO"/>
+    <Requests>
+      <Request Name="AC005 Cylinder 1 injector">
+        <ManuelSend/>
+        <Sent><SentBytes>310100</SentBytes></Sent>
+        <Received MinBytes="3"><ReplyBytes>710100</ReplyBytes></Received>
+      </Request>
+      <Request Name="AC038 Low speed fan">
+        <ManuelSend/>
+        <Sent><SentBytes>310200</SentBytes></Sent>
+        <Received MinBytes="3"><ReplyBytes>710200</ReplyBytes></Received>
+      </Request>
+    </Requests>
+    <Categories>
+      <Category Name="Testes">
+        <Screen Name="Atuadores">
+          <Button Name="AC005 Cylinder 1 injector">
+            <Send RequestName="AC005 Cylinder 1 injector" Delay="0"/>
+          </Button>
+        </Screen>
+      </Category>
+    </Categories>
+  </Target>
+</DDT>
