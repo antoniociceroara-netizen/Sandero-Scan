@@ -352,12 +352,11 @@ public final class ElmTransport {
     /** Resposta OBD2 utilizavel para o servico/prefixo esperado. */
     public static boolean isUsableResponse(String response,
                                            String expectedPrefix) {
-        if (response == null || isNoData(response)
-                || isAdapterRefusal(response)) {
-            return false;
-        }
+        if (response == null) return false;
         String hex = upper(response).replaceAll("[^0-9A-F]", "");
-        return hex.contains(upper(expectedPrefix));
+        if (hex.contains(upper(expectedPrefix))) return true;
+        return !isNoData(response) && !isAdapterRefusal(response)
+                && hex.contains(upper(expectedPrefix));
     }
 
     /**
@@ -389,8 +388,8 @@ public final class ElmTransport {
     public static boolean isNoData(String response) {
         String r = upper(response);
         String hex = r.replaceAll("[^0-9A-F]", "");
-        if ((hex.contains("4100") || hex.contains("6180"))
-                && !r.contains("NO DATA") && !r.contains("CAN ERROR")) {
+        if (hex.matches(".*41[0-9A-F]{2}[0-9A-F]{2,}.*")
+                || hex.contains("6180")) {
             return false;
         }
         return r.contains("NO DATA") || r.contains("UNABLE TO CONNECT")
