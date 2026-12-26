@@ -284,7 +284,7 @@ public final class EmbeddedDefinitions {
             boolean found = false;
             for (String sent : uch.sentBytes) {
                 if (sent.startsWith("3BD1" + parameter.code)
-                        || sent.equals("3BD1")) {
+                        && sent.length() == 8) {
                     found = true;
                     break;
                 }

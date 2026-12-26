@@ -247,7 +247,7 @@ public final class ElmTransport {
         String addr = upper(address).trim();
         if (!addr.matches("[0-9A-F]{2}")) return new String[0];
         return new String[]{
-                "ATSH81" + addr + "F1",
+                "ATSH82" + addr + "F1",
                 "ATSW96",
                 "ATIB10",
                 fast ? "ATSP5" : "ATSP4",
@@ -255,10 +255,10 @@ public final class ElmTransport {
         };
     }
 
-    /** Cabecalho fixo Renault do modulo: 81<alvo>F1. */
+    /** Cabecalho do modulo p/ pedido 2180 (2 bytes): 82<alvo>F1. */
     public static String renaultKwpModuleHeader(String address) {
         String addr = upper(address).trim();
-        return addr.matches("[0-9A-F]{2}") ? "81" + addr + "F1" : "";
+        return addr.matches("[0-9A-F]{2}") ? "82" + addr + "F1" : "";
     }
 
     /** Slow init PyRen: AT SP 4 -> AT IIA <alvo> -> AT SI. */
@@ -297,7 +297,7 @@ public final class ElmTransport {
         String stored = normalizeV42Transport(storedTransport);
         java.util.List<String> order = new java.util.ArrayList<>();
         if (!stored.isEmpty()) order.add(stored);
-        String[] sequence = {"KWP_SLOW_DYN", "KWP_FAST_DYN", "CAN"};
+        String[] sequence = {"KWP_FAST_DYN", "KWP_SLOW_DYN", "CAN"};
         for (String item : sequence) {
             if (!order.contains(item)) order.add(item);
         }
@@ -388,7 +388,13 @@ public final class ElmTransport {
     /** O adaptador respondeu, mas nenhum modulo respondeu no barramento. */
     public static boolean isNoData(String response) {
         String r = upper(response);
+        String hex = r.replaceAll("[^0-9A-F]", "");
+        if ((hex.contains("4100") || hex.contains("6180"))
+                && !r.contains("NO DATA") && !r.contains("CAN ERROR")) {
+            return false;
+        }
         return r.contains("NO DATA") || r.contains("UNABLE TO CONNECT")
+                || r.contains("SEARCHING") || r.contains("?")
                 || r.contains("BUS INIT: ERROR")
                 || r.contains("BUS INIT...ERROR")
                 || r.contains("CAN ERROR");

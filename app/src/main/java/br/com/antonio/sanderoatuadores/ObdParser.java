@@ -23,7 +23,7 @@ public final class ObdParser {
     public static int[] pidData(String response, int pid) {
         String hex = cleanHex(response);
         String marker = String.format(Locale.US, "41%02X", pid);
-        int at = hex.indexOf(marker);
+        int at = hex.lastIndexOf(marker);
         if (at < 0) return null;
         String data = hex.substring(at + marker.length());
         if ((data.length() & 1) == 1) data = data.substring(0, data.length() - 1);
@@ -108,7 +108,12 @@ public final class ObdParser {
         List<String> result = new ArrayList<>();
         if (response == null) return result;
         String prefix = mode == 0x07 ? "47" : "43";
-        for (String rawLine : response.toUpperCase(Locale.US).split("[\\r\\n]+")) {
+        String joined = response.toUpperCase(Locale.US)
+                .replaceAll("(?m)^\\s*[0-9A-F]\\s*:", "");
+        if (response.contains("0:") || response.contains("1:")) {
+            joined = joined.replaceAll("[\\r\\n]+", "");
+        }
+        for (String rawLine : joined.split("[\\r\\n]+")) {
             String hex = cleanHex(rawLine);
             int at = hex.indexOf(prefix);
             if (at < 0) continue;
@@ -120,15 +125,17 @@ public final class ObdParser {
             if (byteCount >= 3) {
                 int count = Integer.parseInt(data.substring(0, 2), 16);
                 // Formato com contagem: sobram exatamente count*2 bytes.
-                if (count > 0 && count <= 20 && byteCount - 1 == count * 2) {
+                if (count > 0 && count <= 20 && byteCount - 1 >= count * 2) {
                     startByte = 1;
                 }
             }
-            for (int i = startByte; i + 1 < byteCount; i += 2) {
+            int limit = startByte == 1 ? Math.min(byteCount, 1 + Integer.parseInt(data.substring(0, 2), 16) * 2) : byteCount;
+            for (int i = startByte; i + 1 < limit; i += 2) {
                 int hi = Integer.parseInt(data.substring(i * 2, i * 2 + 2), 16);
                 int lo = Integer.parseInt(data.substring(i * 2 + 2, i * 2 + 4), 16);
                 if (hi == 0 && lo == 0) continue;
-                result.add(decodeDtc(hi, lo));
+                String code = decodeDtc(hi, lo);
+                if (!result.contains(code)) result.add(code);
             }
         }
         return result;
@@ -145,8 +152,13 @@ public final class ObdParser {
     public static boolean isNoData(String response) {
         if (response == null) return true;
         String r = response.toUpperCase(Locale.US);
+        if (r.contains("4100") || r.contains("43") || r.contains("47")) {
+            // Resposta util junto de SEARCHING nao e sem dados.
+            if (!r.contains("NO DATA") && !r.contains("CAN ERROR")) return false;
+        }
         return r.contains("NO DATA") || r.contains("UNABLE TO CONNECT")
-                || r.contains("BUS INIT") && r.contains("ERROR")
+                || r.contains("CAN ERROR") || r.contains("SEARCHING")
+                || r.contains("?") || r.contains("ERROR")
                 || r.contains("STOPPED") || r.trim().isEmpty();
     }
 

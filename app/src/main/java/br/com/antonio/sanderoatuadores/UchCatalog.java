@@ -138,7 +138,7 @@ public final class UchCatalog {
         REAR_DEFOG_TIME("Tempo do desembaçador", "2F", 49, 0.84, 1, "min", 1, 30, true),
         REAR_DEFOG_INHIBIT("Inibição do botão desembaçador", "30", 50, 25, 1, "ms", 0, 40, true),
         SEATBELT_BUZZER_SPEED("Velocidade buzzer do cinto", "32", 52, 1, 1, "km/h", 0, 50, true),
-        SEATBELT_BUZZER_TIME("Duração buzzer do cinto", "33", 53, 0.9, 1, "s", 0, 100, true),
+        SEATBELT_BUZZER_TIME("Duração buzzer do cinto", "33", 53, 0.9, 1, "s", 0, 102, true),
         SEATBELT_BUZZER_COUNT("Repetições buzzer do cinto", "34", 54, 1, 1, "vezes", 0, 30, true),
         INDICATOR_BEEP_TIME("Bip das setas", "36", 56, 6, 1, "ms", 0, 50, true),
         INDICATOR_PERIOD("Período das setas", "37", 57, 100, 1, "ms", 4, 15, true),
@@ -301,7 +301,7 @@ public final class UchCatalog {
                                                      String address) {
         if (!hasExpectedSource(response, address)) return null;
         byte[] b = bytesAfter(response, "6180");
-        if (b == null || b.length < 24) return null;
+        if (b == null || b.length < 26) return null;
         int diag = b[7] & 0xFF;
         String supplier = ascii(b, 8, 3);
         String software = hex(b, 16, 2);

@@ -452,8 +452,9 @@ public final class Elm327Client {
         StringBuilder result = new StringBuilder();
         boolean configured = false;
         try {
-            configureDdtTransport(definition);
             configured = true;
+            identifyV42(definition, definition.identificationRequest());
+            configureDdtTransport(definition);
             for (DdtDefinition.SequenceStep step : plan.steps) {
                 String response = rawCommand(step.request.sentBytes, 8000);
                 result.append(step.request.name).append(" -> ")
@@ -516,6 +517,7 @@ public final class Elm327Client {
             result.append("Central identificada: ")
                     .append(ident.describe()).append("\n");
 
+            sessionOpened = true; // tenta fechar mesmo se resposta perder
             String session = v42Request(plan.sessionRequest.sentBytes, 8000);
             result.append(plan.sessionRequest.name).append(" -> ")
                     .append(plan.sessionRequest.sentBytes).append("  <=  ")
@@ -646,8 +648,8 @@ public final class Elm327Client {
         try {
             configured = true;
             UchSnapshot before = readUchSnapshot(configureUchTransport());
-            enterUchSession();
             sessionOpened = true;
+            enterUchSession();
             started = true;
             String response = uchRequest(actuator.startRequest(), 8000);
             int status = UchCatalog.actuatorStatus(response, actuator);
@@ -684,8 +686,8 @@ public final class Elm327Client {
             if (current.booleanValue() == enabled) return before;
             String writeRequest =
                     UchCatalog.requireConfigWrite(config, enabled);
-            enterUchSession();
             sessionOpened = true;
+            enterUchSession();
             String response = uchRequest(writeRequest, 8000);
             if (UchCatalog.negative(response, "3B")
                     || !UchCatalog.positive(response, "7BD0")) {
@@ -734,8 +736,8 @@ public final class Elm327Client {
                 throw new IOException("Parâmetro alterado. Ler UCH novamente.");
             }
             if (current.intValue() == raw) return before;
-            enterUchSession();
             sessionOpened = true;
+            enterUchSession();
             String response = uchRequest(writeRequest, 8000);
             if (UchCatalog.negative(response, "3B")
                     || !UchCatalog.positive(response, "7BD1")) {
@@ -886,20 +888,21 @@ public final class Elm327Client {
     private void enterUchSession() throws IOException {
         String response = uchRequest(UchCatalog.SESSION_REQUEST, 8000);
         if (UchCatalog.negative(response, "10")
-                || !UchCatalog.positive(response, "50C0")) {
+                || !(UchCatalog.positive(response, "50C0")
+                        || UchCatalog.positive(response, "50"))) {
             throw new IOException("Sessão UCH recusada: " + response.trim());
         }
     }
 
-    /** Volta a UCH a sessao padrao antes de restaurar o adaptador. */
+    /** Definicao UCH nao tem 1081: fecha pelo adaptador (ATPC). */
     private void exitUchSession() {
         if (!connected) return;
         try {
-            String response = uchRequest("1081", 5000);
-            logger.log("Sessao padrao UCH 1081 <= "
+            String response = rawCommand("ATPC", 3000);
+            logger.log("Fecha protocolo UCH ATPC <= "
                     + oneLine(response));
         } catch (Exception e) {
-            logger.log("Volta a sessao padrao UCH falhou: "
+            logger.log("Fechar protocolo UCH falhou: "
                     + e.getMessage());
         }
     }
@@ -965,7 +968,9 @@ public final class Elm327Client {
         diagnostic.append("\n- ").append(label)
                 .append(" sessão limpa 10C0 <= ")
                 .append(oneLine(session));
-        if (!normalizeHex(session).contains("50C0")) return null;
+        String sessionHex = normalizeHex(session);
+        if (!sessionHex.contains("50C0")
+                && !sessionHex.endsWith("50")) return null;
         try {
             String repeated = requester.request("2180", 15000);
             return checker.check(repeated,
@@ -1025,7 +1030,7 @@ public final class Elm327Client {
 
     /**
      * Sequencia Renault KWP do APK enviado, equivalente propria:
-     * ATSH81<alvo>F1;ATSW96;ATIB10;ATSP5;ATFI; (fast) ou
+     * ATSH82<alvo>F1;ATSW96;ATIB10;ATSP5;ATFI; (fast) ou
      * ATSP4;ATSI (5 baud), cabecalho fixo 81 e 2180 direto.
      * Sem ATIIA/ATWM/ATKW0/ATSTFF antes. Se ATFI/ATSI for
      * recusado pelo clone, o 2180 direto dispara a inicializacao.
@@ -1058,16 +1063,8 @@ public final class Elm327Client {
                                     .append(oneLine(response))
                                     .append("; ");
                         }
-                        if (cmd.startsWith("ATFI")
-                                && ElmTransport
-                                        .isAdapterRefusal(response)) {
-                            fastInitUnsupported = true;
-                        }
-                        if (cmd.startsWith("ATSI")
-                                && ElmTransport
-                                        .isAdapterRefusal(response)) {
-                            slowInitUnsupported = true;
-                        }
+                        // Recusa da forma compacta ATFI/ATSI nao
+                        // marca a forma espacada AT FI/AT SI.
                     }
                     currentKwpAddress = address;
                     currentKwpHeader = ElmTransport
@@ -1134,7 +1131,7 @@ public final class Elm327Client {
                             "\nTransporte UCH que respondeu: ")
                             .append("Renault KWP ")
                             .append(fast ? "fast" : "5baud")
-                            .append(" 8126F1 • ")
+                            .append(" 8226F1 • ")
                             .append(ident.describe());
                     uchDiagnostic = diagnostic.toString();
                     return moduleIdent;
@@ -1831,7 +1828,7 @@ public final class Elm327Client {
                             "\nTransporte V42 que respondeu: ")
                             .append("Renault KWP ")
                             .append(fast ? "fast" : "5baud")
-                            .append(" 817AF1 • ")
+                            .append(" 827AF1 • ")
                             .append(moduleIdent.describe());
                     transportDiagnostic = diagnostic.toString();
                     return moduleIdent;
@@ -2347,12 +2344,16 @@ public final class Elm327Client {
     public String clearFaults() throws IOException {
         if (obdTransport.isEmpty()
                 || !"OBD".equals(currentAdapterMode)) {
-            // Garante transporte validado com leitura antes.
-            readObd("0100", 8000);
+            String probe = readObd("0100", 8000);
+            if (!normalizeHex(probe).contains("4100")) {
+                throw new IOException("Sem transporte OBD2 validado; "
+                        + "falhas nao apagadas.");
+            }
         }
         String response = rawCommand("04", 10000);
         logger.log("Apagar falhas OBD2 04 <= " + oneLine(response));
-        if (!normalizeHex(response).contains("44")) {
+        String clearHex = normalizeHex(response);
+        if (clearHex.contains("7F04") || !clearHex.contains("44")) {
             throw new IOException("Central não confirmou apagar "
                     + "falhas: " + oneLine(response) + ".");
         }

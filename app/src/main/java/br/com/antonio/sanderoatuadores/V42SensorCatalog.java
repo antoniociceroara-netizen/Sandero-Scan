@@ -96,9 +96,9 @@ public final class V42SensorCatalog {
                 "%", 1, "THROTTLE"),
         linear("Borboleta trilha 2", "2416", 2, 1.0 / 20.0, 0,
                 "%", 1, "THROTTLE"),
-        raw("Borboleta trilha 1", "2418", "mV", "THROTTLE"),
-        raw("Borboleta trilha 2", "2419", "mV", "THROTTLE"),
-        linear("Borboleta comandada", "242F", 2, 1.0 / 20.0, 0,
+        raw("Borboleta trilha 1 (mV)", "2418", "mV", "THROTTLE"),
+        raw("Borboleta trilha 2 (mV)", "2419", "mV", "THROTTLE"),
+        linear("Borboleta comandada", "2414", 2, 1.0 / 20.0, 0,
                 "%", 1, "THROTTLE"),
 
         // Ar, temperaturas e pressões

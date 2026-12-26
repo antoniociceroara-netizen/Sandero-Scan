@@ -77,9 +77,10 @@ public final class TerminalPolicy {
         if (!cmd.matches("AT[A-Z0-9]*")) {
             return blocked(cmd, INVALID_MESSAGE);
         }
-        // ATPP grava parametros persistentes do adaptador: fora do
-        // terminal somente leitura.
-        if (cmd.startsWith("ATPP")) {
+        // Allowlist fechada: monitor, bypass, baud, flow-control,
+        // reset e parametros persistentes ficam fora do terminal.
+        if (!cmd.matches("AT(|I|RV|DP|DPN|E[01]|L[01]|S[01]|H[01]|AT[0-2]|AL|SP[0-9A-C]|SH[0-9A-F]{3,6}|CRA[0-9A-F]{3}|CAF[01]|IIA[0-9A-F]{2}|FI|SI|PC|KW[01]|SW[0-9A-F]{2}|IB[0-9A-F]{2}|ST[0-9A-F]{2})")
+                && !cmd.startsWith("ATWM")) {
             return blocked(cmd, BLOCKED_MESSAGE);
         }
         // ATWM define a mensagem de wakeup enviada pelo adaptador;

@@ -8,11 +8,9 @@ import java.util.Set;
 /**
  * Lista fechada de comandos que este aplicativo pode enviar.
  *
- * Padrao SOMENTE LEITURA. Esta lista cobre OBD2 de leitura; teste real
- * de atuador nao passa por aqui nem por comando solto: so pelo plano
- * executavel de definicao DDT importada (Elm327Client.executeDdtPlan).
- * Escrita, configuracao, adaptacao, remap e limpeza de falhas nao
- * existem neste aplicativo.
+ * Lista fechada do caminho OBD2 de leitura. Apagar falhas (04),
+ * atuadores e escrita UCH nao passam por aqui: sao fluxos separados,
+ * com confirmacao e identificacao 6180 quando aplicavel.
  *
  * Classe pura (sem Android), testavel na JVM.
  */

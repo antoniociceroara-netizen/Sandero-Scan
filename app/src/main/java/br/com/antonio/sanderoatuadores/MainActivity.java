@@ -369,7 +369,7 @@ public final class MainActivity extends Activity {
         View title = text("Sandero Scan", 30, TEXT, true);
         headerRow.addView(title, weight());
         root.addView(headerRow);
-        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.8", 15, MUTED, false);
+        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.9", 15, MUTED, false);
         View warning = text("Atuadores: não comprovado no carro até identificar o módulo (6180)", 13, AMBER, true);
         View headerSpacer = spacer(14);
         View connectionCard = buildConnectionCard();
@@ -3512,11 +3512,15 @@ public final class MainActivity extends Activity {
                 java.util.List<String> pending =
                         ObdParser.dtcs(responses[1], 0x07);
                 StringBuilder out = new StringBuilder();
+                boolean confirmedOk = !ObdParser.isNoData(responses[0]);
+                boolean pendingOk = !ObdParser.isNoData(responses[1]);
                 out.append("Confirmadas: ")
-                        .append(confirmed.isEmpty() ? "nenhuma"
+                        .append(!confirmedOk ? "sem resposta"
+                                : confirmed.isEmpty() ? "nenhuma"
                                 : String.join(", ", confirmed));
                 out.append("\nPendentes: ")
-                        .append(pending.isEmpty() ? "nenhuma"
+                        .append(!pendingOk ? "sem resposta"
+                                : pending.isEmpty() ? "nenhuma"
                                 : String.join(", ", pending));
                 for (String code : confirmed) {
                     out.append("\n").append(code).append(" • ")
@@ -4228,8 +4232,16 @@ public final class MainActivity extends Activity {
         if (terminalInput != null) terminalInput.setText("");
         io.execute(() -> {
             try {
-                elm.terminalCommand(cmd);
-                ui.post(() -> setTerminalStatus(cmd + " concluído"));
+                String response = elm.terminalCommand(cmd);
+                motorIdentified = false;
+                uchRead = false;
+                supportedPids = null;
+                boolean noData = ObdParser.isNoData(response);
+                ui.post(() -> {
+                    setTerminalStatus(noData
+                            ? cmd + " sem resposta" : cmd + " concluído");
+                    updateBusyUi();
+                });
             } catch (Exception e) {
                 String message = String.valueOf(e.getMessage());
                 if (e instanceof SecurityException) {

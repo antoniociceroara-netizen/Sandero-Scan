@@ -46,7 +46,7 @@ public final class SensorCatalog {
                 "Sobe sem saltos.",
                 "P0120",
                 new String[]{"P0120"}),
-        new Sensor("Pedal do acelerador", 0x49,
+        new Sensor("Pedal D", 0x49,
                 "Acompanha a borboleta.",
                 "P2120, P2125",
                 new String[]{"P2120", "P2125"}),
