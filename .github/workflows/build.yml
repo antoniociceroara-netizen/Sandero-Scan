@@ -29,14 +29,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SANDERO_SIGNING_PASSPHRASE: ${{ secrets.SANDERO_SIGNING_PASSPHRASE }}
           KEYSTORE_PATH: ${{ runner.temp }}/sandero-scan-release.jks
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] && [ -z "$SANDERO_SIGNING_PASSPHRASE" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Signing secret missing; debug APK only, no release."
+            echo "Signing secrets missing; debug APK only, no release."
             exit 0
           fi
           export KEYSTORE_PATH="$RUNNER_TEMP/sandero-scan-release.jks"
+          : > "$KEYSTORE_PATH"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
           python3 - <<'PY'
           import base64, os, re, sys
           raw = os.environ["ANDROID_KEYSTORE_BASE64"].strip().strip('"').strip("'")
@@ -52,6 +55,7 @@ jobs:
               fh.write(data)
           print(f"Keystore decodificada: {len(data)} bytes")
           PY
+          fi
           EXPECTED="53C576BCB7EBCFF45CE4701CD983BF9947C6BFB78507358EE7DA15F985D0EA10"
           check_key() {
             keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$1" -alias "$2" 2>/tmp/keytool.err | \
@@ -62,6 +66,9 @@ jobs:
             MODE="default"
           elif [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && check_key "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS"; then
             MODE="secret"
+          elif [ -n "$SANDERO_SIGNING_PASSPHRASE" ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .github/signing.keystore.enc -out "$KEYSTORE_PATH" -pass env:SANDERO_SIGNING_PASSPHRASE 2>/tmp/openssl.err && check_key "android" "androiddebugkey"; then
+            MODE="default"
+            echo "Chave restaurada do arquivo criptografado do repositorio."
           else
             SIZE=$(stat -c%s "$KEYSTORE_PATH")
             FOUND=$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "android" -alias "androiddebugkey" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -1)
