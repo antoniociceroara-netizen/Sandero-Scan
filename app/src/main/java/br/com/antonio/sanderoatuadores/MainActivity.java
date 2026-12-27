@@ -3197,6 +3197,8 @@ public final class MainActivity extends Activity {
     // ================= Teste de atuador =================
 
     private void identifyMotor() {
+        // Auditoria D: tentativa manual libera nova leitura V42.
+        skipV42 = false;
         if (liveRunning) { toast("Parar leitura contínua"); return; }
         if (busy) { toast("Aguardando operação"); return; }
         if (!requireConnected()) return;

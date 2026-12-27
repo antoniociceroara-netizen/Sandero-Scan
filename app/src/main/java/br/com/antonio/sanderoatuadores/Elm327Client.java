@@ -266,8 +266,19 @@ public final class Elm327Client {
                 throw e;
             }
             StringBuilder sb = new StringBuilder();
+            // Auditoria 3.1.22 A: ATFI/10C0/2180 com ATSTFF podem
+            // demorar mais que 15 s no Bluetooth classico; teto
+            // de 20 s so para esses comandos. Timeout continua
+            // fechando: sem prompt, sessao dessincronizada nao
+            // pode receber ATPC nem proximo comando.
+            long effectiveTimeout = timeoutMs;
+            String compactCmd = ElmTransport.compactAtCommand(cmd);
+            if ("ATFI".equals(compactCmd) || "10C0".equals(compactCmd)
+                    || "2180".equals(compactCmd)) {
+                effectiveTimeout = Math.max(effectiveTimeout, 20000L);
+            }
             long deadline = System.currentTimeMillis()
-                    + Math.max(500L, Math.min(timeoutMs, 15000L));
+                    + Math.max(500L, Math.min(effectiveTimeout, 20000L));
             byte[] buffer = new byte[256];
             try {
                 while (System.currentTimeMillis() < deadline) {
@@ -1083,16 +1094,9 @@ public final class Elm327Client {
         diagnosticAdapterFormatting(label, attempts, diagnostic);
         for (String cmd
                 : ElmTransport.renaultKwpExactSetupCommands(address)) {
-            String response = rawCommand(cmd, 5000);
-            rememberRefused(cmd, response);
-            diagnostic.append("\n- ").append(label).append(" ")
-                    .append(cmd).append(" <= ")
-                    .append(oneLine(response));
-            if (ElmTransport.isAdapterRefusal(response)) {
-                attempts.append(label).append(" ").append(cmd)
-                        .append("=").append(oneLine(response))
-                        .append("; ");
-            }
+            // Auditoria B: forma espacada se compacta recusada.
+            diagnosticAdapterCommand(cmd, false, label, attempts,
+                    diagnostic);
         }
         currentKwpAddress = address;
         currentKwpHeader = ElmTransport.renaultKwpExactHeader(address);
@@ -1146,16 +1150,27 @@ public final class Elm327Client {
             throws IOException {
         if (refusedAdapterCommands.contains(
                 cmd.trim().toUpperCase(java.util.Locale.US))) {
-            diagnostic.append("\n- ").append(label).append(" ")
-                    .append(cmd).append(" <= recusado antes; nao repetir");
-            if (required) {
-                throw new IOException("Adaptador nao aplica " + cmd
-                        + " (recusado antes nesta conexao).");
+            String alternate = cmd.contains(" ")
+                    ? ElmTransport.compactAtCommand(cmd)
+                    : ElmTransport.spacedAtCommand(cmd);
+            if (refusedAdapterCommands.contains(
+                    alternate.trim().toUpperCase(java.util.Locale.US))
+                    || "ATFI".equals(ElmTransport.compactAtCommand(cmd))) {
+                diagnostic.append("\n- ").append(label).append(" ")
+                        .append(cmd)
+                        .append(" <= recusado antes; nao repetir");
+                if (required) {
+                    throw new IOException("Adaptador nao aplica " + cmd
+                            + " (recusado antes nesta conexao).");
+                }
+                return "?";
             }
-            return "?";
+            diagnostic.append("\n- ").append(label).append(" ")
+                    .append(cmd).append(" recusado antes; usando ")
+                    .append(alternate);
+            cmd = alternate;
         }
         String response = rawCommand(cmd, 5000);
-        rememberRefused(cmd, response);
         diagnostic.append("\n- ").append(label).append(" ")
                 .append(cmd).append(" <= ").append(oneLine(response));
         if (ElmTransport.isStaleBusResponse(response)) {
@@ -1192,6 +1207,11 @@ public final class Elm327Client {
                 attempts.append(label).append(" ").append(retry)
                         .append("=").append(oneLine(response))
                         .append("; ");
+            }
+            if (ElmTransport.isAdapterRefusal(response)) {
+                // Auditoria C: so lembra apos compacta E espacada.
+                rememberRefused(cmd, "?");
+                rememberRefused(retry, response);
             }
             cmd = retry;
         }
@@ -1711,15 +1731,22 @@ public final class Elm327Client {
         }
         if (refusedAdapterCommands.contains(
                 cmd.trim().toUpperCase(java.util.Locale.US))) {
-            if (required) {
-                throw new IOException("Adaptador nao aplica " + cmd
-                        + " (recusado antes nesta conexao).");
+            String alternate = cmd.contains(" ")
+                    ? ElmTransport.compactAtCommand(cmd)
+                    : ElmTransport.spacedAtCommand(cmd);
+            if (refusedAdapterCommands.contains(
+                    alternate.trim().toUpperCase(java.util.Locale.US))) {
+                if (required) {
+                    throw new IOException("Adaptador nao aplica " + cmd
+                            + " (recusado antes nesta conexao).");
+                }
+                logger.log(cmd + " recusado antes; nao repetir");
+                return "?";
             }
-            logger.log(cmd + " recusado antes; nao repetir");
-            return "?";
+            logger.log(cmd + " recusado antes; usando " + alternate);
+            cmd = alternate;
         }
         String response = rawCommand(cmd, 5000);
-        rememberRefused(cmd, response);
         if (ElmTransport.isStaleBusResponse(response)) {
             logger.log("Resposta de barramento atrasada em " + cmd
                     + " <= " + oneLine(response)
@@ -1741,6 +1768,10 @@ public final class Elm327Client {
             logger.log(cmd + " <= " + oneLine(response)
                     + "; repetindo como " + retry);
             response = rawCommand(retry, 5000);
+            if (ElmTransport.isAdapterRefusal(response)) {
+                rememberRefused(cmd, "?");
+                rememberRefused(retry, response);
+            }
             cmd = retry;
         }
         if (required && !ElmTransport.isAdapterOk(response)) {

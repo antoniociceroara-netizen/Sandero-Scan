@@ -311,13 +311,18 @@ public final class ElmTransport {
 
     public static boolean isBusInitOk(String response) {
         String r = upper(response);
-        if (isNoData(r) || r.contains("BUS INIT: ERROR")
+        // Auditoria E: BUS INIT OK combinado com NO DATA do
+        // pedido seguinte continua sendo inicializacao OK.
+        if (r.contains("BUS INIT: ERROR")
                 || r.contains("BUS INIT...ERROR")) {
             return false;
         }
-        return r.contains("BUS INIT: OK")
-                || r.contains("BUS INIT...OK")
-                || (r.contains("OK") && !isAdapterRefusal(r));
+        if (r.contains("BUS INIT: OK")
+                || r.contains("BUS INIT...OK")) {
+            return true;
+        }
+        if (isNoData(r)) return false;
+        return r.contains("OK") && !isAdapterRefusal(r);
     }
 
     /** Resposta OBD2 utilizavel para o servico/prefixo esperado. */

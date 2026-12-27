@@ -1064,10 +1064,10 @@ public final class ObdParserTest {
                 "CAN ERROR atrasado nao e sem suporte a ATSP5");
         check(ElmTransport.isBusInitOk("BUS INIT: OK")
                 && ElmTransport.isBusInitOk("ATSI\rBUS INIT: OK")
-                && !ElmTransport.isBusInitOk("BUS INIT: OK | NO DATA")
+                && ElmTransport.isBusInitOk("BUS INIT: OK | NO DATA")
                 && !ElmTransport.isBusInitOk("BUS INIT: ERROR")
                 && !ElmTransport.isBusInitOk("?"),
-                "BUS INIT OK com NO DATA nao inicializou");
+                "BUS INIT OK precede NO DATA combinado");
         check(ElmTransport.isUsableResponse(
                         "SEARCHING...\r41009E3EB811", "4100")
                 && !ElmTransport.isUsableResponse(
@@ -1116,6 +1116,12 @@ public final class ObdParserTest {
                 && elmClient.contains("new String[]{\"AT SI\", \"direto\"}"),
                 "clone sem ATFI nao usa ATSI em protocolo rapido");
 
+        // Auditoria 3.1.22 A/B/C/D/E.
+        check(elmClient.contains("20000L")
+                && elmClient.contains("diagnosticAdapterCommand(cmd, false, label, attempts,")
+                && elmClient.contains("so lembra apos compacta E espacada")
+                && mainActivity.contains("tentativa manual libera nova leitura V42"),
+                "auditoria timeout espacada recusado manual");
         // 3.1.21: variacoes de keyword check removidas.
         check("AT FI".equals(ElmTransport.spacedAtCommand("ATFI"))
                 && "AT SI".equals(ElmTransport.spacedAtCommand("ATSI"))
