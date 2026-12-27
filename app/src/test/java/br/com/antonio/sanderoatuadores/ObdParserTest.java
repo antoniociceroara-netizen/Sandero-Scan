@@ -1367,6 +1367,10 @@ public final class ObdParserTest {
                         "Somente leitura: AT e pedidos de leitura")
                 && !mainActivity.contains("Um comando por vez."),
                 "pagina Terminal inteira so status terminal log");
+        check(mainActivity.contains("terminalLogHeightDp()")
+                && mainActivity.contains("screenDp - 455")
+                && !mainActivity.contains("dp(620)"),
+                "terminal cabe na tela sem rolagem da pagina");
         check(mainActivity.contains("logBuffer.log(line)")
                 && mainActivity.contains("AsyncLogBuffer.FLUSH_INTERVAL_MS")
                 && mainActivity.contains("terminalLogView.append(drain.text)")

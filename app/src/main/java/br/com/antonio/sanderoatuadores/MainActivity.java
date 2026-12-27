@@ -4339,10 +4339,23 @@ public final class MainActivity extends Activity {
                 });
         terminalScroll.addView(terminalLogView);
         terminalScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(620)));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(terminalLogHeightDp())));
         card.addView(terminalScroll);
         section.addView(card);
         return section;
+    }
+
+    /**
+     * Altura do log calculada pela tela para a pagina do Terminal
+     * caber inteira, sem rolagem da pagina. Reserva abas, status,
+     * campo, botoes e margens; so o log rola por dentro.
+     */
+    private int terminalLogHeightDp() {
+        float density = getResources().getDisplayMetrics().density;
+        int screenDp = Math.round(
+                getResources().getDisplayMetrics().heightPixels / density);
+        return Math.max(180, Math.min(420, screenDp - 455));
     }
 
     private void sendTerminalCommand() {
