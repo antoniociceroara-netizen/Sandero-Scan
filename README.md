@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.16** (`versionCode` 78). Nome visível:
+Versão atual: **3.1.17** (`versionCode` 79). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.16.apk`.
+`sandero-scan-3.1.17.apk`.
 
 ## Recursos
 
@@ -15,7 +15,8 @@ cima da instalação existente. APK da release:
   detecção de protocolo e diagnóstico de conexão.
 - **Dados ao vivo:** 21 PIDs OBD2 e 56 leituras proprietárias
   V42 somente leitura, gráfico principal e mini-gráfico em todos
-  os sensores numéricos, leitura contínua e exportação CSV.
+  os sensores numéricos, leitura contínua automática ao
+  conectar e exportação CSV.
 - **Atuadores do motor:** 13 testes Output Control (ventoinha
   baixa/alta, bicos 1–4, borboleta, bomba, cânister, relé A/C e
   PTC 1–3), somente após identificação compatível `2180 → 6180`,
@@ -46,6 +47,19 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.17
+
+- `versionCode`: 79
+- `versionName`: 3.1.17
+- Leitura contínua automática ao conectar, sem botão
+  **Atualizar**: ao ligar o adaptador o aplicativo já entra
+  lendo direto (RPM e sondas primeiro em cada ciclo) e
+  retoma sozinho ao voltar para o aplicativo. Resta só
+  **Parar leitura**/**Retomar leitura**. O estado vazio do
+  gráfico e dos mini-gráficos reflete o estado real:
+  desconectado pede conectar, lendo mostra
+  “Lendo continuamente…”, pausado mostra “Leitura pausada”.
 
 ## Versão 3.1.16
 

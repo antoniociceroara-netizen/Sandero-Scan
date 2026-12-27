@@ -835,7 +835,11 @@ public final class ObdParserTest {
                 && V42SensorCatalog.ALL.length == 56
                 && mainActivity.contains("buildSensorsSection()")
                 && mainActivity.contains("refreshSensorSelection()")
-                && mainActivity.contains("\"Leitura contínua\""),
+                && mainActivity.contains("\"Parar leitura\"")
+                && mainActivity.contains("\"Retomar leitura\"")
+                && !mainActivity.contains("primaryButton(\"Atualizar\"")
+                && mainActivity.contains("liveWanted = true;")
+                && mainActivity.contains("Lendo continuamente"),
                 "sensores OBD2/V42 completos");
         // Auditoria de clicaveis: nenhum cartao/botao morto.
         check(DdtDefinition.RealTest.values().length == 13,
@@ -864,7 +868,7 @@ public final class ObdParserTest {
                 && !mainActivity.contains(
                         "ghostButton(\"Gráficos\"")
                 && mainActivity.contains(
-                        "Dados ao vivo • gráfico em todos os sensores")
+                        "Dados ao vivo • leitura contínua automática")
                 && mainActivity.contains("chooseChartSensor()")
                 && mainActivity.contains("syncChartSelectionToCard()")
                 && mainActivity.contains("refreshChart()")
@@ -1371,7 +1375,8 @@ public final class ObdParserTest {
                 && mainActivity.contains("confirmClearFaults()")
                 && mainActivity.contains("updater.currentVersionName()")
                 && !mainActivity.contains("D4D V42 • 3.")
-                && mainActivity.contains("readSensors(false);")
+                && mainActivity.contains("liveWanted = true;")
+                && mainActivity.contains("startLive();")
                 && mainActivity.contains("supportedPids = ObdParser.supportedPids(init.supported, 0);")
                 && mainActivity.contains("updateModelStatusLabel")
                 && mainActivity.contains("localModelFailed")
