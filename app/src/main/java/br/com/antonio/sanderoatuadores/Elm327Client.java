@@ -932,8 +932,15 @@ public final class Elm327Client {
                 continue;
             }
             // Mesma sessao: nenhum ATPC entre 10C0 e 2180.
+            long sessionOpenMs = System.currentTimeMillis();
             String identResponse = requestWithNoDataRepeats("2180",
                     attemptLabel, attempts, diagnostic);
+            long elapsedMs = System.currentTimeMillis() - sessionOpenMs;
+            diagnostic.append("\n- ").append(attemptLabel)
+                    .append(" tempo 50C0->2180 elapsedMs=")
+                    .append(elapsedMs);
+            logger.log(attemptLabel + " tempo 50C0->2180 elapsedMs="
+                    + elapsedMs);
             if (!ElmTransport.isSessionOpen(session, identResponse)) {
                 diagnostic.append("\n- ").append(attemptLabel)
                         .append(" sessao nao aberta: 50C0 sem 6180"
@@ -1067,16 +1074,23 @@ public final class Elm327Client {
                 + request + " = " + detail + ". Abra Terminal / log.";
     }
 
-    /** Ultima resposta do pedido de identificacao nas tentativas. */
+    /**
+     * Ultima resposta relevante da identificacao: 2180, com
+     * fallback para 10C0 e ATFI quando a falha ocorreu antes
+     * do 2180 (auditoria consolidada).
+     */
     private static String lastIdentificationResponse(
             StringBuilder attempts) {
         if (attempts == null) return "";
         String text = attempts.toString();
-        int start = text.lastIndexOf("2180=");
-        if (start < 0) return "";
-        String tail = text.substring(start + "2180=".length());
-        int end = tail.indexOf(';');
-        return (end >= 0 ? tail.substring(0, end) : tail).trim();
+        for (String marker : new String[] {"2180=", "10C0=", "ATFI="}) {
+            int start = text.lastIndexOf(marker);
+            if (start < 0) continue;
+            String tail = text.substring(start + marker.length());
+            int end = tail.indexOf(';');
+            return (end >= 0 ? tail.substring(0, end) : tail).trim();
+        }
+        return "";
     }
 
     /**

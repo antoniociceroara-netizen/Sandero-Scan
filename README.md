@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.23** (`versionCode` 85). Nome visível:
+Versão atual: **3.1.24** (`versionCode` 86). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.23.apk`.
+`sandero-scan-3.1.24.apk`.
 
 ## Recursos
 
@@ -49,6 +49,24 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.24
+
+- `versionCode`: 86
+- `versionName`: 3.1.24
+- Auditoria consolidada 3.1.22/3.1.23 aplicada nos pontos
+  ainda válidos, sem layout: erro curto com fallback para
+  `10C0=`/`ATFI=` quando a falha ocorre antes do `2180`;
+  tempo `50C0->2180 elapsedMs` no log/diagnóstico; leitura
+  V42 no loop ao vivo somente após `6180` compatível
+  (`motorIdentified`), sem atrasar o OBD2 genérico no ciclo 0;
+  linhas de status (`SEARCHING`, `BUS INIT`, `STOPPED`,
+  `BUFFER FULL`, `NO DATA`, `CAN ERROR`, `UNABLE`) descartadas
+  antes da extração hex em DDT/UCH; regra MAP alto só com
+  motor quente (`coolant >= 75`). Pontos já presentes na
+  3.1.23 mantidos: retry espaçado, recusa só após as duas
+  formas, `BUS INIT OK` antes de `NO DATA` e teto de 20 s
+  para `ATFI`/`10C0`/`2180`. Não comprovado no carro.
 
 ## Versão 3.1.23
 

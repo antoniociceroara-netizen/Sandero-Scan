@@ -1419,7 +1419,28 @@ public final class DdtDefinition {
 
     static String normalizeHex(String s) {
         if (s == null) return "";
-        return s.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.US);
+        return stripStatusLines(s)
+                .replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.US);
+    }
+
+    /** Linhas de status nao viram hex espurio (SEARCHING etc.). */
+    static String stripStatusLines(String response) {
+        if (response == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (String line : response.toUpperCase(Locale.US)
+                .split("[\\r\\n|]+")) {
+            String t = line.trim();
+            if (t.isEmpty() || t.contains("SEARCHING")
+                    || t.contains("BUS INIT") || t.contains("STOPPED")
+                    || t.contains("BUFFER FULL")
+                    || t.contains("NO DATA")
+                    || t.contains("CAN ERROR")
+                    || t.contains("UNABLE")) {
+                continue;
+            }
+            out.append(t).append('\n');
+        }
+        return out.toString();
     }
 
     static boolean isValidHex(String s) {

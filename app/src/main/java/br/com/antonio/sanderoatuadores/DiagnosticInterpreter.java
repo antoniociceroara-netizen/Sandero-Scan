@@ -280,7 +280,8 @@ public final class DiagnosticInterpreter {
 
         // ---- Borboleta x MAP x carga ----
         if (throttle != null && map != null && engineOn) {
-            if (throttle <= 6 && map >= 75 && rpm < 1300) {
+            if (throttle <= 6 && map >= 75 && rpm < 1300
+                        && coolant != null && coolant >= 75) {
                 alerts.add(new Alert(Severity.WARN,
                         "MAP alto",
                         "Borboleta " + fmt(throttle, 1) + "%; MAP "

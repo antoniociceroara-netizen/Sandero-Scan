@@ -1740,6 +1740,48 @@ public final class ObdParserTest {
         } catch (java.io.IOException e) {
             check(false, "update fonte AppUpdater: " + e.getMessage());
         }
+        // Auditoria consolidada 3.1.23: status nao vira hex,
+        // fallback 10C0/ATFI, elapsed 50C0->2180, V42 no loop
+        // so apos identificado e MAP alto so com motor quente.
+        check("6180".equals(DdtDefinition.normalizeHex(
+                        "SEARCHING...\rSTOPPED\r6180"))
+                && "61D0".equals(DdtDefinition.normalizeHex(
+                        "BUS INIT: OK | NO DATA | 61D0"))
+                && UchCatalog.stripStatusLines(
+                        "SEARCHING\r61D0").contains("61D0")
+                && !UchCatalog.stripStatusLines(
+                        "SEARCHING\r61D0").contains("SEARCHING"),
+                "linhas de status fora do hex DDT/UCH");
+        try {
+            String elmSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/Elm327Client.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String mainSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/MainActivity.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String diagSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/"
+                                            + "DiagnosticInterpreter.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            check(elmSrc.contains("\"2180=\", \"10C0=\", \"ATFI=\"")
+                    && elmSrc.contains("tempo 50C0->2180 elapsedMs=")
+                    && mainSrc.contains(
+                            "motorIdentified && liveCycle % 5 == 0")
+                    && diagSrc.contains("coolant >= 75"),
+                    "auditoria consolidada fallback elapsed loop MAP");
+        } catch (java.io.IOException e) {
+            check(false, "auditoria consolidada fonte: "
+                    + e.getMessage());
+        }
         check(RenaultCanProfiles.count() == 54
                 && RenaultCanProfiles.startCommands().length == 2,
                 "54 perfis CAN Renault, sessoes 10C0/1003");

@@ -3609,7 +3609,10 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             while (liveRunning && elm.isConnected()) {
                 try {
-                    readSensors(liveCycle % 5 == 0, true);
+                    // Auditoria: V42 no loop so apos 6180 compativel;
+                    // antes disso nao atrasar o OBD2 generico.
+                    readSensors(motorIdentified && liveCycle % 5 == 0,
+                            true);
                     liveCycle++;
                     ui.post(() -> {
                         updateSensorValues();
