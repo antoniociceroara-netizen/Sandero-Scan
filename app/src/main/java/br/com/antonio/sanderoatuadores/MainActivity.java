@@ -342,6 +342,7 @@ public final class MainActivity extends Activity {
         if (localModelView != null) localModelView.onPause();
         if (liveRunning) {
             liveRunning = false;
+            io.execute(() -> elm.restoreSafeTiming());
             updateLiveButton();
         }
         super.onStop();
@@ -3583,6 +3584,7 @@ public final class MainActivity extends Activity {
         if (liveRunning) {
             liveWanted = false;
             liveRunning = false;
+            io.execute(() -> elm.restoreSafeTiming());
             updateLiveButton();
             refreshChart();
             return;
@@ -3606,6 +3608,7 @@ public final class MainActivity extends Activity {
         skipV42 = false;
         liveCycle = 0;
         liveRunning = true;
+        elm.enableFastObdPolling();
         ui.post(() -> {
             updateLiveButton();
             refreshChart();
@@ -3633,7 +3636,7 @@ public final class MainActivity extends Activity {
                     break;
                 }
                 try {
-                    Thread.sleep(250);
+                    Thread.sleep(15);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;

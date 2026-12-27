@@ -67,6 +67,9 @@ public final class Elm327Client {
     private volatile long lastKwpTrafficMs = 0L;
     private volatile String lastProtocolNumber = "";
     private volatile boolean obdDetectionFailed;
+    private volatile boolean fastObdPollingWanted;
+    private volatile boolean fastObdPollingActive;
+    private volatile boolean singleFrameSuffixUnsupported;
     // Capacidades ausentes neste clone; nao repetir tentativas
     // inuteis a cada variante/motor/UCH/OBD2 na mesma conexao.
     private volatile boolean slowInitUnsupported;
@@ -245,6 +248,9 @@ public final class Elm327Client {
             fastInitUnsupported = false;
             refusedAdapterCommands.clear();
             obdDetectionFailed = false;
+            fastObdPollingWanted = false;
+            fastObdPollingActive = false;
+            singleFrameSuffixUnsupported = false;
         } catch (IOException | RuntimeException e) {
             connected = false;
             try { candidate.close(); } catch (Exception ignored) {}
@@ -260,6 +266,8 @@ public final class Elm327Client {
     public void closeQuietly() {
         closeCount++;
         connected = false;
+        fastObdPollingWanted = false;
+        fastObdPollingActive = false;
         activeHeaderMode = "UNKNOWN";
         clearKwpSession();
         currentKwpAddress = "";
@@ -1541,6 +1549,7 @@ public final class Elm327Client {
      * desconecta para nao deixar wakeup/protocolo alterado.
      */
     private void restoreReadOnlyAdapter() {
+        fastObdPollingActive = false;
         clearKwpSession();
         if (!connected) return;
         try {
@@ -1918,6 +1927,49 @@ public final class Elm327Client {
         return result;
     }
 
+    /** Timing rapido so na leitura OBD2 ao vivo; nunca em 6180. */
+    public void enableFastObdPolling() {
+        fastObdPollingWanted = true;
+        applyFastObdPollingIfReady();
+    }
+
+    public void restoreSafeTiming() {
+        fastObdPollingWanted = false;
+        if (!connected || !fastObdPollingActive) return;
+        try {
+            for (String cmd : ElmTransport.safeObdTimingCommands()) {
+                adapterCommand(cmd, false);
+            }
+        } catch (Exception e) {
+            logger.log("Nao consegui restaurar timing OBD2: "
+                    + e.getMessage());
+        } finally {
+            fastObdPollingActive = false;
+        }
+    }
+
+    private void applyFastObdPollingIfReady() {
+        if (!connected || !fastObdPollingWanted
+                || fastObdPollingActive
+                || !"OBD".equals(activeHeaderMode)) return;
+        fastObdPollingActive = true;
+        try {
+            for (String cmd : ElmTransport.fastObdPollingCommands()) {
+                String r = adapterCommand(cmd, false);
+                if (ElmTransport.isAdapterRefusal(r)) {
+                    logger.log("Timing rapido nao aplicado: " + cmd);
+                    restoreSafeTiming();
+                    return;
+                }
+            }
+            logger.log("Timing rapido OBD2 ativo: ATAT2/ATST19");
+        } catch (Exception e) {
+            logger.log("Timing rapido OBD2 nao aplicado: "
+                    + e.getMessage());
+            fastObdPollingActive = false;
+        }
+    }
+
     /**
      * Le um PID OBD2 modo 01 reutilizando o transporte guardado.
      * Apos teste V42/UCH o adaptador volta ao padrao; aqui ele e
@@ -1934,12 +1986,26 @@ public final class Elm327Client {
         }
         if (!obdTransport.isEmpty()
                 && "OBD".equals(activeHeaderMode)) {
+            applyFastObdPollingIfReady();
             boolean kwp = "ATSP4".equals(obdTransport)
-                    || "ATSP5".equals(obdTransport);
-            String wire = ElmTransport.obdMode01Request(cmd, kwp);
+                    || "ATSP5".equals(obdTransport)
+                    || "ATSP0".equals(obdTransport);
+            String wire = singleFrameSuffixUnsupported ? cmd
+                    : ElmTransport.obdMode01Request(cmd, kwp);
             String response = rawCommand(wire, timeoutMs);
+            if (response.contains("?") && !wire.equals(cmd)) {
+                singleFrameSuffixUnsupported = true;
+                response = rawCommand(cmd, timeoutMs);
+            }
             if (ElmTransport.isNoData(response)
                     && !wire.equals(cmd)) {
+                response = rawCommand(cmd, timeoutMs);
+            }
+            if (ElmTransport.isNoData(response)
+                    && fastObdPollingActive) {
+                logger.log("NO DATA com timing rapido; voltando "
+                        + "ao timing seguro e repetindo " + cmd);
+                restoreSafeTiming();
                 response = rawCommand(cmd, timeoutMs);
             }
             if (!ElmTransport.isNoData(response)) return response;
@@ -2102,6 +2168,7 @@ public final class Elm327Client {
                     obdDetectionFailed = false;
                     activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label);
+                    applyFastObdPollingIfReady();
                     return response;
                 }
                 return null;
@@ -2125,6 +2192,7 @@ public final class Elm327Client {
                     obdDetectionFailed = false;
                     activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label);
+                    applyFastObdPollingIfReady();
                     return response;
                 }
                 return null;
@@ -2188,6 +2256,7 @@ public final class Elm327Client {
                     activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label
                             + " (" + method + ")");
+                    applyFastObdPollingIfReady();
                     return response;
                 }
                 sleepChecked(500);

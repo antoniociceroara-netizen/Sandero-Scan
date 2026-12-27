@@ -1865,6 +1865,41 @@ public final class ObdParserTest {
         } catch (java.io.IOException e) {
             check(false, "guia melhorias fonte: " + e.getMessage());
         }
+        check(java.util.Arrays.equals(
+                ElmTransport.fastObdPollingCommands(),
+                new String[]{"ATAT2", "ATST19"})
+                && java.util.Arrays.equals(
+                        ElmTransport.safeObdTimingCommands(),
+                        new String[]{"ATAT1", "ATST64"})
+                && "AT AT 2".equals(
+                        ElmTransport.spacedAtVariant("ATAT2"))
+                && "AT ST 19".equals(
+                        ElmTransport.spacedAtVariant("ATST19")),
+                "timing rapido OBD2 e retorno seguro");
+        try {
+            String elmSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/Elm327Client.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String mainSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/MainActivity.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            check(elmSrc.contains("enableFastObdPolling")
+                    && elmSrc.contains("restoreSafeTiming")
+                    && elmSrc.contains("singleFrameSuffixUnsupported")
+                    && elmSrc.contains("NO DATA com timing rapido")
+                    && mainSrc.contains("elm.enableFastObdPolling()")
+                    && mainSrc.contains("elm.restoreSafeTiming()")
+                    && mainSrc.contains("Thread.sleep(15)"),
+                    "otimizacao Java sem Kotlin fonte");
+        } catch (java.io.IOException e) {
+            check(false, "otimizacao fonte: " + e.getMessage());
+        }
         check(RenaultCanProfiles.count() == 54
                 && RenaultCanProfiles.startCommands().length == 2,
                 "54 perfis CAN Renault, sessoes 10C0/1003");

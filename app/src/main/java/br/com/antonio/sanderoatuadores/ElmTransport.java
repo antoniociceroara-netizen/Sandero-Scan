@@ -302,6 +302,16 @@ public final class ElmTransport {
     public static final int[] TIER3_SLOW_PIDS = {
             0x05, 0x0F, 0x42, 0x2F, 0x1F, 0x21, 0x33};
 
+    /** Timing rapido somente da leitura OBD2 ao vivo (Java). */
+    public static String[] fastObdPollingCommands() {
+        return new String[]{"ATAT2", "ATST19"};
+    }
+
+    /** Timing seguro conhecido do OBD2 generico deste carro. */
+    public static String[] safeObdTimingCommands() {
+        return new String[]{"ATAT1", "ATST64"};
+    }
+
     public static int livePidTier(int pid) {
         for (int fast : TIER1_FAST_PIDS) if (fast == pid) return 1;
         for (int slow : TIER3_SLOW_PIDS) if (slow == pid) return 3;
