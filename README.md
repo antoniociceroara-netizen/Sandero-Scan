@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.28** (`versionCode` 90). Nome visível:
+Versão atual: **3.1.31** (`versionCode` 93). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.28.apk`.
+`sandero-scan-3.1.31.apk`.
 
 ## Recursos
 
@@ -49,6 +49,43 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.31
+
+- `versionCode`: 93
+- `versionName`: 3.1.31
+- Motor desligado mostrando RPM 222 fixo: parser OBD2 agora
+  exige comprimento e checksum válidos quando há cabeçalho
+  KWP, só aceita resposta sem cabeçalho no início da linha com
+  comprimento exato (ou CAN 7E8–7EF com comprimento exato) e
+  recusa `41+PID` dentro do payload de outro quadro. Sem
+  resposta nova, o valor velho é removido também na leitura
+  contínua, em vez de repetir em amostras novas. Inclui a
+  correção da tela de logs da 3.1.30 (congela ao tocar, retoma
+  no fim), sem alteração de layout. Não comprovado no carro.
+
+## Versão 3.1.30
+
+- `versionCode`: 92
+- `versionName`: 3.1.30
+- Estado da 3.1.27 mais correção da tela de logs, sem layout
+  geral: ao tocar no log, a exibição congela para leitura
+  (novas linhas ficam pendentes, sem `append`, `setText` ou
+  rolagem automática) e só retoma quando o senhor volta ao fim
+  do log. Não comprovado no carro.
+
+## Versão 3.1.29
+
+- `versionCode`: 91
+- `versionName`: 3.1.29
+- Retorno ao estado da 3.1.27, sem layout: a falha de conexão
+  era outro aplicativo usando o Bluetooth. Revertidas a ordem
+  inseguro-primeiro, o timeout de 12 s, o `cancelDiscovery` por
+  tentativa, os 2 s entre tentativas e o vínculo/tipo no log
+  da 3.1.28; voltam normal, alternativo, canal 1 normal e
+  canal 1 alternativo, timeout de 20 s e 1,5 s entre
+  tentativas. Publicada como versão nova para atualizar por
+  cima da 3.1.28. Não comprovado no carro.
 
 ## Versão 3.1.28
 

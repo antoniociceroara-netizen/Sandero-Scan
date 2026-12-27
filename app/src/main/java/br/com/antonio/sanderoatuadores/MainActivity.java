@@ -151,6 +151,13 @@ public final class MainActivity extends Activity {
     private TextView terminalLogView;
     private TextView terminalStatusView;
     private ScrollView terminalScroll;
+    // Leitura do log: ao tocar, a exibicao congela (novas linhas
+    // ficam pendentes) e so retoma quando o senhor volta ao fim.
+    private boolean terminalLogPaused;
+    private boolean terminalLogTouching;
+    private StringBuilder terminalLogPendingReset;
+    private final StringBuilder terminalLogPendingAppend =
+            new StringBuilder();
     private Button terminalSendButton;
     private LinearLayout uchSection;
     private LinearLayout panelSection;
@@ -3736,7 +3743,11 @@ public final class MainActivity extends Activity {
             String response = elm.readObd(cmd, 6000);
             Double value = ObdParser.pidValue(response, pid);
             if (value == null || ObdParser.isNoData(response)) {
-                if (!publishEach) lastValues.remove(pid);
+                // Sem resposta nova nao ha leitura: remover
+                // sempre, tambem na leitura continua. Manter o
+                // ultimo valor fazia RPM velho (222) repetir
+                // em amostras novas com o motor desligado.
+                lastValues.remove(pid);
             } else {
                 lastValues.put(pid, value);
             }
@@ -4165,11 +4176,6 @@ public final class MainActivity extends Activity {
                         adapter.cancelDiscovery();
                     } catch (RuntimeException ignored) {}
                 }
-                try {
-                    appendLog("Adaptador: " + safeName(device)
-                            + " • vinculo " + device.getBondState()
-                            + " • tipo " + device.getType());
-                } catch (RuntimeException ignored) {}
                 elm.connect(device);
                 Elm327Client.InitResult init = elm.initialize();
                 connectorVoltage = firstLine(init.voltage);
@@ -4301,8 +4307,20 @@ public final class MainActivity extends Activity {
                         action == MotionEvent.ACTION_DOWN
                                 || action == MotionEvent.ACTION_MOVE);
             }
+            onTerminalLogTouch(action);
             return false;
         });
+        terminalLogView.setOnTouchListener((v, event) -> {
+            onTerminalLogTouch(event.getActionMasked());
+            return false;
+        });
+        terminalScroll.setOnScrollChangeListener(
+                (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                    if (terminalLogPaused && !terminalLogTouching
+                            && terminalLogAtBottom()) {
+                        resumeTerminalLog();
+                    }
+                });
         terminalScroll.addView(terminalLogView);
         terminalScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
@@ -4374,9 +4392,89 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void onTerminalLogTouch(int action) {
+        if (action == MotionEvent.ACTION_DOWN
+                || action == MotionEvent.ACTION_MOVE) {
+            terminalLogTouching = true;
+            if (!terminalLogPaused) {
+                terminalLogPaused = true;
+                setTerminalStatus("Log pausado para leitura • "
+                        + "role até o fim para retomar");
+            }
+        } else if (action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL) {
+            terminalLogTouching = false;
+            if (terminalScroll != null) {
+                // Espera a rolagem assentar; so retoma se o
+                // senhor soltou ja no fim do log.
+                terminalScroll.postDelayed(() -> {
+                    if (terminalLogPaused && !terminalLogTouching
+                            && terminalLogAtBottom()) {
+                        resumeTerminalLog();
+                    }
+                }, 250L);
+            }
+        }
+    }
+
+    private boolean terminalLogAtBottom() {
+        if (terminalScroll == null
+                || terminalScroll.getChildCount() == 0) {
+            return true;
+        }
+        View child = terminalScroll.getChildAt(0);
+        int remaining = child.getHeight()
+                - (terminalScroll.getScrollY()
+                + terminalScroll.getHeight());
+        return remaining <= dp(32);
+    }
+
+    private void resumeTerminalLog() {
+        terminalLogPaused = false;
+        if (terminalLogView != null
+                && terminalLogPendingReset != null) {
+            String text = terminalLogPendingReset.toString();
+            terminalLogView.setText(text.trim().isEmpty()
+                    ? "Sem registros." : text);
+        } else if (terminalLogView != null
+                && terminalLogPendingAppend.length() > 0) {
+            if ("Sem registros.".contentEquals(
+                    terminalLogView.getText())) {
+                terminalLogView.setText(
+                        terminalLogPendingAppend.toString());
+            } else {
+                terminalLogView.append(
+                        terminalLogPendingAppend.toString());
+            }
+        }
+        terminalLogPendingReset = null;
+        terminalLogPendingAppend.setLength(0);
+        setTerminalStatus("Log retomado");
+        if (terminalScroll != null) {
+            terminalScroll.post(() -> terminalScroll.fullScroll(
+                    View.FOCUS_DOWN));
+        }
+    }
+
     private void refreshTerminalLog() {
         if (terminalLogView == null) return;
         AsyncLogBuffer.Drain drain = logBuffer.drain();
+        if (terminalLogPaused) {
+            // Congela a tela para leitura: nada de append,
+            // setText ou fullScroll enquanto o senhor le.
+            if (drain.reset) {
+                terminalLogPendingReset =
+                        new StringBuilder(drain.text);
+                terminalLogPendingAppend.setLength(0);
+            } else if (!drain.text.isEmpty()) {
+                if (terminalLogPendingReset != null) {
+                    terminalLogPendingReset.append(drain.text);
+                } else {
+                    terminalLogPendingAppend.append(drain.text);
+                }
+            }
+            return;
+        }
         if (drain.reset) {
             terminalLogView.setText(drain.text.trim().isEmpty()
                     ? "Sem registros." : drain.text);
@@ -4389,8 +4487,11 @@ public final class MainActivity extends Activity {
             }
         }
         if (terminalScroll != null && !drain.text.isEmpty()) {
-            terminalScroll.post(() -> terminalScroll.fullScroll(
-                    View.FOCUS_DOWN));
+            terminalScroll.post(() -> {
+                if (!terminalLogPaused) {
+                    terminalScroll.fullScroll(View.FOCUS_DOWN);
+                }
+            });
         }
     }
 
@@ -4411,6 +4512,10 @@ public final class MainActivity extends Activity {
     private void clearTerminalLog() {
         ui.removeCallbacks(logRefreshRunnable);
         logRefreshScheduled = false;
+        terminalLogPaused = false;
+        terminalLogTouching = false;
+        terminalLogPendingReset = null;
+        terminalLogPendingAppend.setLength(0);
         logBuffer.clear();
         refreshTerminalLog();
         setTerminalStatus("Log limpo");

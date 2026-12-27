@@ -35,6 +35,16 @@ public final class ObdParser {
         int bestScore = -1;
         for (String line : response.split("[\\r\\n]+")) {
             String hex = cleanHex(line);
+            // CAN 11 bits com ATH1/ATS0: "7E804410C0BB8" ou
+            // "7E8 04 41 0C 0B B8". O ID tem 3 digitos; sem
+            // retirar ID+comprimento, os bytes desalinham.
+            if (hex.length() == 5 + (expected + 2) * 2
+                    && hex.startsWith("7E")
+                    && "89ABCDEF".indexOf(hex.charAt(2)) >= 0
+                    && Integer.parseInt(hex.substring(3, 5), 16)
+                            == expected + 2) {
+                hex = hex.substring(5);
+            }
             if ((hex.length() & 1) == 1) hex = hex.substring(0, hex.length() - 1);
             int byteCount = hex.length() / 2;
             int[] frame = new int[byteCount];
@@ -47,20 +57,35 @@ public final class ObdParser {
                 if (available < expected
                         && !((pid == 0x14 || pid == 0x15)
                                 && available == 1)) continue;
-                int score = available >= expected ? 1 : 0;
-                if (at >= 3) {
+                int score;
+                if (at >= 3 && (frame[at - 3] & 0xC0) == 0x80
+                        && frame[at - 2] == 0xF1) {
+                    // Cabecalho KWP presente: comprimento e
+                    // checksum sao obrigatorios. Sem isso, um
+                    // quadro truncado/atrasado (ex.: RPM 222 com
+                    // motor desligado) nao pode virar leitura.
                     int format = frame[at - 3];
-                    int target = frame[at - 2];
                     int source = frame[at - 1];
                     int length = format & 0x3F;
-                    if ((format & 0xC0) == 0x80 && target == 0xF1
-                            && length == expected + 2
-                            && at + length < byteCount) {
-                        int sum = 0;
-                        for (int i = at - 3; i < at + length; i++) sum += frame[i];
-                        if ((sum & 0xFF) != frame[at + length]) continue;
-                        score = source == 0x7A ? 3 : 2;
+                    if (length != expected + 2
+                            || at + length >= byteCount) continue;
+                    int sum = 0;
+                    for (int i = at - 3; i < at + length; i++) sum += frame[i];
+                    if ((sum & 0xFF) != frame[at + length]) continue;
+                    score = source == 0x7A ? 3 : 2;
+                } else if (at == 0) {
+                    // Sem cabecalho: so o inicio da linha, com o
+                    // comprimento exato do PID (sonda pode vir
+                    // com 1 byte). 41+PID dentro do payload de
+                    // outro quadro nunca e leitura deste PID.
+                    if (available != expected
+                            && !(available == 1 && expected == 2
+                                    && (pid == 0x14 || pid == 0x15))) {
+                        continue;
                     }
+                    score = 1;
+                } else {
+                    continue;
                 }
                 if (score >= bestScore) {
                     bestScore = score;

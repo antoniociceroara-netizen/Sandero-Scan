@@ -1084,6 +1084,20 @@ public final class ObdParserTest {
                 && ObdParser.pidValue(
                         "84 F1 7A 41 0C 0B B8 00", 0x0C) == null,
                 "RPM 750 KWP cabecalho/checksum valido");
+        // Motor desligado: quadro valido de 0 rpm e 0; quadro
+        // KWP com comprimento errado ou 41 0C dentro de outro
+        // payload nao vira RPM falso (222 fixo no carro).
+        check(ObdParser.pidValue(
+                        "84 F1 7A 41 0C 00 00 3C", 0x0C) == 0.0
+                && ObdParser.pidValue(
+                        "86 F1 7A 41 0C 03 78 00 00", 0x0C) == null
+                && ObdParser.pidValue(
+                        "41 00 41 0C 03 78", 0x0C) == null
+                && ObdParser.pidValue(
+                        "7E8 04 41 0C 00 00", 0x0C) == 0.0
+                && ObdParser.pidValue(
+                        "7E804410C0000", 0x0C) == 0.0,
+                "RPM desligado 0 e quadro invalido recusado");
         check(Math.abs(ObdParser.pidValue(
                         "84 F1 7A 41 14 5A 80 1E", 0x14) - 0.45) < 0.001
                 && Math.abs(ObdParser.pidValue(
@@ -1351,12 +1365,27 @@ public final class ObdParserTest {
                 && mainActivity.contains("terminalLogView.append(drain.text)")
                 && mainActivity.contains("DataSnapshot.csv(samplesCopy, v42Copy)"),
                 "log com throttle e CSV fora da UI");
+        check(mainActivity.contains("onTerminalLogTouch(action)")
+                && mainActivity.contains("terminalLogPaused = true")
+                && mainActivity.contains("terminalLogPendingReset")
+                && mainActivity.contains("terminalLogPendingAppend")
+                && mainActivity.contains("resumeTerminalLog()")
+                && mainActivity.contains("terminalLogAtBottom()")
+                && mainActivity.contains(
+                        "if (!terminalLogPaused) {\n"
+                        + "                    terminalScroll.fullScroll"),
+                "log pausa ao tocar e so retoma no fim");
+        check(mainActivity.contains(
+                        "Sem resposta nova nao ha leitura")
+                && !mainActivity.contains(
+                        "if (!publishEach) lastValues.remove(pid)"),
+                "sem resposta remove valor velho na leitura continua");
         check(elmClient.contains("attemptDone")
                 && elmClient.contains("canal 1 alternativo")
                 && elmClient.contains("createInsecureRfcommSocket")
-                && elmClient.contains("sleepChecked(2000)")
-                && elmClient.indexOf("\"alternativo\"")
-                        < elmClient.indexOf("\"normal\"")
+                && elmClient.contains("sleepChecked(1500)")
+                && elmClient.indexOf("\"normal\"")
+                        < elmClient.indexOf("\"alternativo\"")
                 && !elmClient.contains("if (!connected && socket == candidate)"),
                 "SPP vigia por tentativa e fallback canal 1");
 

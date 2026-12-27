@@ -26,7 +26,7 @@ public final class Elm327Client {
     private static final UUID SPP_UUID =
             UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final int MAX_RESPONSE_CHARS = 8192;
-    private static final long CONNECT_TIMEOUT_MS = 12000L;
+    private static final long CONNECT_TIMEOUT_MS = 20000L;
 
     public interface Logger { void log(String line); }
 
@@ -191,13 +191,8 @@ public final class Elm327Client {
         // RFCOMM 1 (sem SDP), como fazem os aplicativos que
         // conectam nesses clones. Cada tentativa registra o
         // tempo decorrido para separar falha rapida de timeout.
-        // Auditoria 3.1.28 (log real: tentativa 1 segura travou
-        // 20003 ms): clone OBDII costuma aceitar SPP inseguro e
-        // travar na autenticacao do socket seguro, ocupando o
-        // adaptador para as tentativas seguintes. Inseguro e
-        // canal 1 vem primeiro; seguro so como ultimo recurso.
-        String[] modes = {"alternativo", "canal 1 alternativo",
-                "normal", "canal 1 normal"};
+        String[] modes = {"normal", "alternativo",
+                "canal 1 normal", "canal 1 alternativo"};
         for (int attempt = 0; attempt < modes.length; attempt++) {
             if (closeCount != session) {
                 throw last != null ? last
@@ -205,14 +200,6 @@ public final class Elm327Client {
             }
             long startedMs = System.currentTimeMillis();
             try {
-                // Descoberta ativa (deste ou de outro aplicativo)
-                // bloqueia RFCOMM; cancelar antes de cada
-                // tentativa, nao so da primeira.
-                try {
-                    BluetoothAdapter adapter =
-                            BluetoothAdapter.getDefaultAdapter();
-                    if (adapter != null) adapter.cancelDiscovery();
-                } catch (RuntimeException ignored) {}
                 logger.log("Conectando SPP " + modes[attempt]
                         + " (tentativa " + (attempt + 1) + "/"
                         + modes.length + ").");
@@ -230,7 +217,7 @@ public final class Elm327Client {
                 if (attempt + 1 < modes.length) {
                     // Clone precisa assentar entre tentativas;
                     // 600 ms reaproveitava o SDP/socket morrendo.
-                    sleepChecked(2000);
+                    sleepChecked(1500);
                 }
             }
         }
@@ -243,17 +230,17 @@ public final class Elm327Client {
             throws IOException {
         switch (attempt) {
             case 0:
-                return device.createInsecureRfcommSocketToServiceRecord(
-                        SPP_UUID);
-            case 2:
                 return device.createRfcommSocketToServiceRecord(
+                        SPP_UUID);
+            case 1:
+                return device.createInsecureRfcommSocketToServiceRecord(
                         SPP_UUID);
             default:
                 // Canal RFCOMM 1 direto, sem consulta SDP: o
                 // metodo publico nao expoe canal, entao reflexao
                 // no metodo oculto; se o Android recusar, cai
                 // para o UUID correspondente.
-                boolean insecure = attempt == 1;
+                boolean insecure = attempt == 3;
                 try {
                     java.lang.reflect.Method m = device.getClass()
                             .getMethod(insecure
