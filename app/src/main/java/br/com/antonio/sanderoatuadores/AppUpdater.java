@@ -74,9 +74,8 @@ public final class AppUpdater {
     /** Busca a última release. Chamar fora da thread principal. */
     public UpdateManifest fetchManifest() throws IOException {
         HttpURLConnection conn = open(GITHUB_API_LATEST);
-        try {
-            String json = new String(readLimited(
-                    conn.getInputStream(), 512 * 1024),
+        try (InputStream in = conn.getInputStream()) {
+            String json = new String(readLimited(in, 512 * 1024),
                     StandardCharsets.UTF_8);
             prefs().edit().putLong(KEY_LAST_CHECK,
                     System.currentTimeMillis()).apply();
@@ -108,6 +107,7 @@ public final class AppUpdater {
                 }
                 out.write(buf, 0, n);
             }
+            out.flush();
         } finally {
             conn.disconnect();
         }
@@ -181,15 +181,13 @@ public final class AppUpdater {
                         PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
         int sessionId = installer.createSession(params);
-        try (PackageInstaller.Session session =
-                     installer.openSession(sessionId);
-             InputStream in = new FileInputStream(apk);
-             OutputStream out = session.openWrite(
-                     "sandero-scan.apk", 0, apk.length())) {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            session.fsync(out);
+        PackageInstaller.Session session = null;
+        try {
+            session = installer.openSession(sessionId);
+            // Fecha entrada e saída antes do commit. Confirmar a sessão
+            // com o arquivo ainda aberto faz o Android recusar com
+            // IOException: Files still open.
+            writeApkToSession(session, apk);
             Intent intent = new Intent(context,
                     UpdateInstallReceiver.class);
             intent.setAction("br.com.antonio.sanderoatuadores.INSTALL");
@@ -200,9 +198,25 @@ public final class AppUpdater {
             PendingIntent pending = PendingIntent.getBroadcast(
                     context, sessionId, intent, flags);
             session.commit(pending.getIntentSender());
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             installer.abandonSession(sessionId);
             throw e;
+        } finally {
+            if (session != null) session.close();
+        }
+    }
+
+    private static void writeApkToSession(
+            PackageInstaller.Session session, File apk)
+            throws IOException {
+        try (InputStream in = new FileInputStream(apk);
+             OutputStream out = session.openWrite(
+                     "sandero-scan.apk", 0, apk.length())) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            session.fsync(out);
         }
     }
 

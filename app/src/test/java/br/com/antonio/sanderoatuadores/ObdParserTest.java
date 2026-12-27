@@ -1701,6 +1701,27 @@ public final class ObdParserTest {
         } catch (java.io.IOException e) {
             check(false, "update release valida: " + e.getMessage());
         }
+        try {
+            String updater = new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get("app/src/main/java/br/com/"
+                            + "antonio/sanderoatuadores/AppUpdater.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            int write = updater.indexOf("writeApkToSession(session, apk);");
+            int commit = updater.indexOf(
+                    "session.commit(pending.getIntentSender());");
+            int helper = updater.indexOf(
+                    "private static void writeApkToSession(");
+            check(write >= 0 && commit > write && helper > commit
+                    && updater.contains(
+                            "try (InputStream in = conn.getInputStream())")
+                    && updater.substring(helper).contains(
+                            "try (InputStream in = new FileInputStream(apk);")
+                    && updater.substring(helper).contains(
+                            "session.fsync(out);"),
+                    "update fecha streams antes do commit da sessao");
+        } catch (java.io.IOException e) {
+            check(false, "update fonte AppUpdater: " + e.getMessage());
+        }
         check(RenaultCanProfiles.count() == 54
                 && RenaultCanProfiles.startCommands().length == 2,
                 "54 perfis CAN Renault, sessoes 10C0/1003");

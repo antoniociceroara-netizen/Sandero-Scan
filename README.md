@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.15** (`versionCode` 77). Nome visível:
+Versão atual: **3.1.16** (`versionCode` 78). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.15.apk`.
+`sandero-scan-3.1.16.apk`.
 
 ## Recursos
 
@@ -46,6 +46,21 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.16
+
+- `versionCode`: 78
+- `versionName`: 3.1.16
+- Corrige `Atualização falhou: Files still open`: a sessão do
+  `PackageInstaller` era confirmada (`commit`) ainda dentro do
+  bloco que mantinha abertos o arquivo baixado e a saída da sessão.
+  Agora a escrita do APK termina, faz `flush`/`fsync` e fecha os
+  dois streams antes do `commit`; a sessão é fechada no `finally`
+  e abandonada se a escrita ou o commit falhar. O stream da
+  consulta da release também passou a fechar explicitamente.
+  Layout inalterado. Como o defeito está no atualizador já
+  instalado, esta versão precisa entrar uma vez manualmente por
+  cima; as seguintes usam o fechamento corrigido.
 
 ## Versão 3.1.15
 
