@@ -1251,6 +1251,13 @@ public final class ObdParserTest {
                 && elmClient.contains("identifyRenaultKwpModule"),
                 "codigos Renault KWP ATSH82 SW96 IB10 SP5 FI");
 
+        check("010C1".equals(ElmTransport.obdMode01Request("010C", true))
+                && "01141".equals(ElmTransport.obdMode01Request("0114", true))
+                && "010C".equals(ElmTransport.obdMode01Request("010C", false))
+                && "03".equals(ElmTransport.obdMode01Request("03", true))
+                && elmClient.contains("obdMode01Request(cmd, kwp)"),
+                "perfil KWP resposta unica modo 01 com fallback");
+
         // Regressao 2.5.0: print real UCH NO DATA em todas as
         // tentativas. Erro curto, sem culpar adaptador e sem lista
         // gigante na UI; log completo continua no diagnostico.
@@ -1362,7 +1369,8 @@ public final class ObdParserTest {
                 && elmClient.contains("public String clearFaults()")
                 && mainActivity.contains("\"Apagar falhas OBD2\"")
                 && mainActivity.contains("confirmClearFaults()")
-                && mainActivity.contains("3.1.10")
+                && mainActivity.contains("updater.currentVersionName()")
+                && !mainActivity.contains("D4D V42 • 3.")
                 && mainActivity.contains("readSensors(false);")
                 && mainActivity.contains("supportedPids = ObdParser.supportedPids(init.supported, 0);")
                 && mainActivity.contains("updateModelStatusLabel")
@@ -1666,6 +1674,16 @@ public final class ObdParserTest {
                     && up.isNewerThan("3.1.6") && !up.isNewerThan("3.1.7")
                     && !up.isNewerThan("3.1.10"),
                     "update versao vem da tag");
+            UpdateManifest up312 = UpdateManifest.parseGithubRelease(
+                    "{\"tag_name\":\"v3.1.12\",\"assets\":["
+                    + "{\"name\":\"sandero-scan-3.1.12.apk\","
+                    + "\"browser_download_url\":\"https://github.com/x/sandero-scan-3.1.12.apk\"}]}");
+            check(up312.isNewerThan("3.1.10")
+                    && up312.isNewerThan("3.1.9")
+                    && !up312.isNewerThan("3.1.12")
+                    && UpdateManifest.compareVersions("3.1.10", "3.1.9") > 0
+                    && UpdateManifest.compareVersions("3.1.12", "3.1.10") > 0,
+                    "update 3.1.12 maior que 3.1.10 instalada");
             check(up.apkUrl.endsWith("sandero-scan-3.1.7.apk"),
                     "update baixa APK direto da release");
             boolean noApk = false;
@@ -1683,5 +1701,20 @@ public final class ObdParserTest {
         } catch (java.io.IOException e) {
             check(false, "update release valida: " + e.getMessage());
         }
+        check(RenaultCanProfiles.count() == 54
+                && RenaultCanProfiles.startCommands().length == 2,
+                "54 perfis CAN Renault, sessoes 10C0/1003");
+        check(java.util.Arrays.equals(
+                ElmTransport.renaultKwpModuleCommandsWithIia(
+                        "7A", true),
+                new String[]{"ATSH827AF1", "ATSW96", "ATIB10",
+                        "ATSP5", "ATIIA7A", "ATFI"}),
+                "Renault KWP fast com ATIIA7A");
+        check(java.util.Arrays.equals(
+                ElmTransport.renaultKwpModuleCommandsWithIia(
+                        "26", false),
+                new String[]{"ATSH8226F1", "ATSW96", "ATIB10",
+                        "ATSP4", "ATIIA26", "ATSI"}),
+                "Renault KWP 5baud UCH com ATIIA26");
     }
 }

@@ -370,7 +370,8 @@ public final class MainActivity extends Activity {
         View title = text("Sandero Scan", 30, TEXT, true);
         headerRow.addView(title, weight());
         root.addView(headerRow);
-        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • 3.1.10", 15, MUTED, false);
+        View subtitle = text("Perfil Renault • Sandero 2009/10 D4D V42 • "
+                + updater.currentVersionName(), 15, MUTED, false);
         View warning = text("Atuadores: não comprovado no carro até identificar o módulo (6180)", 13, AMBER, true);
         View headerSpacer = spacer(14);
         View connectionCard = buildConnectionCard();
@@ -850,8 +851,9 @@ public final class MainActivity extends Activity {
                             updater.currentVersionName())) {
                         promptUpdate(manifest);
                     } else if (manual) {
-                        toast("Sandero Scan já está atualizado ("
-                                + manifest.versionName + ").");
+                        toast("Sandero Scan já está atualizado (instalada "
+                                + updater.currentVersionName()
+                                + "; última " + manifest.versionName + ").");
                     }
                 });
             } catch (Exception e) {

@@ -1040,14 +1040,27 @@ public final class Elm327Client {
             boolean fast, String label, StringBuilder attempts,
             StringBuilder diagnostic, KwpIdentification<T> checker)
             throws IOException {
+        return identifyRenaultKwpModule(address, fast, false, label,
+                attempts, diagnostic, checker);
+    }
+
+    private <T> T identifyRenaultKwpModule(String address,
+            boolean fast, boolean withIia, String label,
+            StringBuilder attempts, StringBuilder diagnostic,
+            KwpIdentification<T> checker) throws IOException {
         String moduleLabel = label + " Renault KWP "
                 + (fast ? "fast ATSP5/ATFI" : "5baud ATSP4/ATSI")
+                + (withIia ? " ATIIA" + address : "")
                 + " " + ElmTransport.renaultKwpModuleHeader(address);
         return identifyWithCleanSessionRetry(moduleLabel, attempts,
                 diagnostic, checker, true, true,
                 () -> {
-                    for (String cmd : ElmTransport
-                            .renaultKwpModuleCommands(address, fast)) {
+                    for (String cmd : withIia
+                            ? ElmTransport
+                                    .renaultKwpModuleCommandsWithIia(
+                                            address, fast)
+                            : ElmTransport.renaultKwpModuleCommands(
+                                    address, fast)) {
                         String response = rawCommand(cmd,
                                 cmd.startsWith("ATFI")
                                         || cmd.startsWith("ATSI")
@@ -1080,7 +1093,8 @@ public final class Elm327Client {
         StringBuilder attempts = new StringBuilder();
         StringBuilder diagnostic = new StringBuilder(
                 "Tentativas UCH (sequência Renault KWP, somente "
-                        + "leitura 2180/10C0):");
+                        + "leitura 2180/10C0; perfis conhecidos: "
+                        + RenaultCanProfiles.describe() + "):");
         java.util.List<String> order = new java.util.ArrayList<>();
         String stored = ElmTransport.normalizeV42Transport(uchTransport);
         if (!stored.isEmpty() && ElmTransport.isKwpTransport(stored)) {
@@ -1090,10 +1104,13 @@ public final class Elm327Client {
                 "KWP_FAST_DYN"}) {
             if (!order.contains(variant)) order.add(variant);
         }
-        for (boolean fast : new boolean[]{true, false}) {
+        for (boolean[] variant : new boolean[][]{{true, false},
+                {false, false}, {true, true}, {false, true}}) {
+            boolean fast = variant[0];
+            boolean withIia = variant[1];
             try {
                 String moduleIdent = identifyRenaultKwpModule("26",
-                        fast, "UCH", attempts, diagnostic,
+                        fast, withIia, "UCH", attempts, diagnostic,
                         (response, attemptLabel) -> {
                             attempts.append(attemptLabel).append(" 2180=")
                                     .append(oneLine(response))
@@ -1808,10 +1825,13 @@ public final class Elm327Client {
                 || "ATSP5".equals(obdTransport)
                 || "ATSP4".equals(obdTransport)
                 || ElmTransport.isKwpTransport(v42Transport);
-        for (boolean fast : new boolean[]{true, false}) {
+        for (boolean[] variant : new boolean[][]{{true, false},
+                {false, false}, {true, true}, {false, true}}) {
+            boolean fast = variant[0];
+            boolean withIia = variant[1];
             try {
                 DdtDefinition.EcuIdentification moduleIdent =
-                        identifyRenaultKwpModule("7A", fast,
+                        identifyRenaultKwpModule("7A", fast, withIia,
                                 "Motor", attempts, diagnostic,
                                 (response, attemptLabel) ->
                                         checkedIdentification(
@@ -2290,7 +2310,14 @@ public final class Elm327Client {
         }
         if (!obdTransport.isEmpty()
                 && "OBD".equals(currentAdapterMode)) {
-            String response = rawCommand(cmd, timeoutMs);
+            boolean kwp = "ATSP4".equals(obdTransport)
+                    || "ATSP5".equals(obdTransport);
+            String wire = ElmTransport.obdMode01Request(cmd, kwp);
+            String response = rawCommand(wire, timeoutMs);
+            if (ElmTransport.isNoData(response)
+                    && !wire.equals(cmd)) {
+                response = rawCommand(cmd, timeoutMs);
+            }
             if (!ElmTransport.isNoData(response)) return response;
             logger.log("OBD2 sem resposta no transporte guardado; "
                     + "reinicializando " + obdTransport);

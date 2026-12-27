@@ -24,7 +24,7 @@ python3 tools/audit_clickables.py
 echo "== Testes do parser (JVM) =="
 javac -encoding UTF-8 -d "$BUILD/test-classes" \
   "$SRC/ObdParser.java" "$SRC/ActuatorCatalog.java" "$SRC/TestSession.java" "$SRC/CylinderStatus.java" \
-  "$SRC/DataSnapshot.java" "$SRC/DiagnosticInterpreter.java" "$SRC/ReportBuilder.java" "$SRC/SensorCatalog.java" "$SRC/V42SensorCatalog.java" "$SRC/BluetoothChoiceState.java" "$SRC/ElmTransport.java" "$SRC/CommandPolicy.java" "$SRC/TerminalPolicy.java" "$SRC/UchCatalog.java" "$SRC/UchStandardReview.java" "$SRC/MileageLog.java" "$SRC/ChartSeries.java" "$SRC/DdtDefinition.java" "$SRC/MiniJson.java" "$SRC/EmbeddedDefinitions.java" "$SRC/UpdateManifest.java" \
+  "$SRC/DataSnapshot.java" "$SRC/DiagnosticInterpreter.java" "$SRC/ReportBuilder.java" "$SRC/SensorCatalog.java" "$SRC/V42SensorCatalog.java" "$SRC/BluetoothChoiceState.java" "$SRC/ElmTransport.java" "$SRC/RenaultCanProfiles.java" "$SRC/CommandPolicy.java" "$SRC/TerminalPolicy.java" "$SRC/UchCatalog.java" "$SRC/UchStandardReview.java" "$SRC/MileageLog.java" "$SRC/ChartSeries.java" "$SRC/DdtDefinition.java" "$SRC/MiniJson.java" "$SRC/EmbeddedDefinitions.java" "$SRC/UpdateManifest.java" \
   "$TEST_SRC/ObdParserTest.java"
 java -cp "$BUILD/test-classes" br.com.antonio.sanderoatuadores.ObdParserTest app/src/main/assets
 

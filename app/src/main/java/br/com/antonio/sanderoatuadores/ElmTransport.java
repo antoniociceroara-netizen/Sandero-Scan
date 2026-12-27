@@ -229,6 +229,19 @@ public final class ElmTransport {
                 "ATM0", "ATS0", "ATAT1", "ATAL", "ATST64"};
     }
 
+    /**
+     * Perfil do aplicativo enviado (strings do assembly do dev):
+     * KWPConcatResponseLines e resposta unica esperada no modo 01
+     * em KWP. Sufixo ELM "1" pede uma so resposta e encurta a
+     * espera do clone; fora de KWP/modo 01 o pedido fica igual.
+     */
+    public static String obdMode01Request(String request,
+                                          boolean kwpTransport) {
+        String r = upper(request).trim();
+        if (kwpTransport && r.matches("01[0-9A-F]{2}")) return r + "1";
+        return r;
+    }
+
     /** Reuso da sessao OBD2 ja inicializada para modulo Renault. */
     public static String[] renaultModuleReuseCommands() {
         return new String[]{"ATH1", "ATAL", "ATAT1", "ATST64"};
@@ -251,6 +264,27 @@ public final class ElmTransport {
                 "ATSW96",
                 "ATIB10",
                 fast ? "ATSP5" : "ATSP4",
+                fast ? "ATFI" : "ATSI"
+        };
+    }
+
+    /**
+     * Variante com endereco de inicializacao explicito: o assembly
+     * traz ATIIA7A/ATIIA10/ATIIA13/ATIIA33 entre os comandos de
+     * conexao. Mesma sequencia Renault KWP, com ATIIA<alvo> antes
+     * do ATFI/ATSI, para clones que nao deduzem o endereco do
+     * cabecalho. Tentada depois da sequencia sem ATIIA.
+     */
+    public static String[] renaultKwpModuleCommandsWithIia(
+            String address, boolean fast) {
+        String addr = upper(address).trim();
+        if (!addr.matches("[0-9A-F]{2}")) return new String[0];
+        return new String[]{
+                "ATSH82" + addr + "F1",
+                "ATSW96",
+                "ATIB10",
+                fast ? "ATSP5" : "ATSP4",
+                "ATIIA" + addr,
                 fast ? "ATFI" : "ATSI"
         };
     }

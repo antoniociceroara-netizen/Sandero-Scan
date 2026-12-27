@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.12** (`versionCode` 74). Nome visível:
+Versão atual: **3.1.15** (`versionCode` 77). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.12.apk`.
+`sandero-scan-3.1.15.apk`.
 
 ## Recursos
 
@@ -46,6 +46,53 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.15
+
+- `versionCode`: 77
+- `versionName`: 3.1.15
+- Reinspeção completa do material do dev, sem descartar:
+  textos são dump de strings e log de filtro por palavra-chave
+  (`uch`/`d4d` como substring, maioria falso positivo); a DLL
+  principal é a mesma do Car Scanner. Recursos embutidos
+  extraídos: `profiles7.db` é LZMA de 75 MB com conteúdo
+  cifrado (entropia uniforme) e os bancos de módulo Renault
+  são ofuscados — não foram quebrados nem copiados. O recurso
+  legível `Renault.renault.db` traz 54 perfis de conexão CAN
+  (arquivo, cabeçalhos, ATST64, sessão 10C0/1003), todos CAN
+  moderno, nenhum B90 K-line; o catálogo completo entrou no
+  aplicativo (`RenaultCanProfiles`) e é registrado no
+  diagnóstico. Das strings de conexão (`ATIIA7A` etc.), a
+  sequência Renault KWP ganhou variante com `ATIIA<alvo>`
+  antes de `ATFI`/`ATSI`, tentada depois da sequência atual
+  no motor 7A e na UCH 26. Identificação `6180` compatível
+  continua obrigatória; layout inalterado; não comprovado no
+  carro.
+
+## Versão 3.1.14
+
+- `versionCode`: 76
+- `versionName`: 3.1.14
+- Material do dev inspecionado em sandbox, sem executar DLL:
+  ZIP com 35 assemblies e dump de strings; a DLL principal é a
+  mesma do Car Scanner já analisada e não traz perfil legível
+  Sandero/Logan/V42/UCH novo. Aplicado o que as strings provam:
+  resposta única esperada no modo 01 em KWP (sufixo ELM `1` nos
+  PIDs, com fallback sem sufixo), mantendo ATST64, template
+  Renault KWP e cabeçalho dinâmico 82 já validados. Layout
+  inalterado; ainda não comprovado no carro.
+
+## Versão 3.1.13
+
+- `versionCode`: 75
+- `versionName`: 3.1.13
+- Corrige a versão exibida no cabeçalho: ela era fixa em
+  `3.1.10` no código, mesmo com APK 3.1.12 instalado, e fazia
+  parecer que a atualização não tinha entrado. Agora o cabeçalho
+  usa a `versionName` real do pacote instalado, e o aviso de
+  “já está atualizado” mostra instalada e última release.
+  Comparação numérica testada: 3.1.12 > 3.1.10 > 3.1.9.
+  Layout inalterado.
 
 ## Versão 3.1.12
 
