@@ -31,6 +31,10 @@ public final class AppUpdater {
     // Mesmo mecanismo do exemplo animesfire, no repo do próprio app.
     public static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/antoniociceroara-netizen/Sandero-Scan/releases/latest";
+    public static final String GITHUB_RELEASES_ATOM =
+            "https://github.com/antoniociceroara-netizen/Sandero-Scan/releases.atom";
+    public static final String GITHUB_RELEASES_LATEST =
+            "https://github.com/antoniociceroara-netizen/Sandero-Scan/releases/latest";
     private static final String PREFS = "updates";
     private static final String KEY_LAST_CHECK = "last_check_ms";
     private static final long AUTO_INTERVAL_MS = 5L * 60 * 1000;
@@ -71,15 +75,63 @@ public final class AppUpdater {
         return System.currentTimeMillis() - last >= AUTO_INTERVAL_MS;
     }
 
-    /** Busca a última release. Chamar fora da thread principal. */
+    /**
+     * Busca a última release. Chamar fora da thread principal.
+     * API primeiro; se ela responder 403 (limite sem login por IP) ou
+     * falhar, cai para o feed releases.atom e, por ultimo, para o
+     * redirect releases/latest, com download direto do APK.
+     */
     public UpdateManifest fetchManifest() throws IOException {
-        HttpURLConnection conn = open(GITHUB_API_LATEST);
+        IOException failure;
+        try {
+            UpdateManifest manifest = fetchFromApi();
+            markChecked();
+            return manifest;
+        } catch (IOException e) { failure = e; }
+        try {
+            UpdateManifest manifest = fetchFromAtom();
+            markChecked();
+            return manifest;
+        } catch (IOException e) { failure = e; }
+        try {
+            UpdateManifest manifest = fetchFromLatestRedirect();
+            markChecked();
+            return manifest;
+        } catch (IOException e) { failure = e; }
+        throw failure;
+    }
+
+    private void markChecked() {
+        prefs().edit().putLong(KEY_LAST_CHECK,
+                System.currentTimeMillis()).apply();
+    }
+
+    private UpdateManifest fetchFromApi() throws IOException {
+        HttpURLConnection conn = open(GITHUB_API_LATEST,
+                "application/vnd.github+json");
         try (InputStream in = conn.getInputStream()) {
             String json = new String(readLimited(in, 512 * 1024),
                     StandardCharsets.UTF_8);
-            prefs().edit().putLong(KEY_LAST_CHECK,
-                    System.currentTimeMillis()).apply();
             return UpdateManifest.parseGithubRelease(json);
+        } finally { conn.disconnect(); }
+    }
+
+    private UpdateManifest fetchFromAtom() throws IOException {
+        HttpURLConnection conn = open(GITHUB_RELEASES_ATOM,
+                "application/atom+xml, application/xml, text/xml");
+        try (InputStream in = conn.getInputStream()) {
+            String xml = new String(readLimited(in, 512 * 1024),
+                    StandardCharsets.UTF_8);
+            return UpdateManifest.parseReleasesAtom(xml);
+        } finally { conn.disconnect(); }
+    }
+
+    private UpdateManifest fetchFromLatestRedirect() throws IOException {
+        HttpURLConnection conn = open(GITHUB_RELEASES_LATEST,
+                "text/html");
+        try {
+            return UpdateManifest.parseLatestRedirect(
+                    conn.getURL().toString());
         } finally { conn.disconnect(); }
     }
 
@@ -94,7 +146,8 @@ public final class AppUpdater {
         }
         File apk = new File(dir,
                 "sandero-scan-" + manifest.versionName + ".apk");
-        HttpURLConnection conn = open(manifest.apkUrl);
+        HttpURLConnection conn = open(manifest.apkUrl,
+                "application/octet-stream, */*");
         try (InputStream in = conn.getInputStream();
              OutputStream out = new FileOutputStream(apk)) {
             byte[] buf = new byte[64 * 1024];
@@ -220,15 +273,21 @@ public final class AppUpdater {
         }
     }
 
-    private HttpURLConnection open(String url) throws IOException {
+    private HttpURLConnection open(String url, String accept)
+            throws IOException {
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(UpdateManifest.requireHttps(url)).openConnection();
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(60000);
         conn.setInstanceFollowRedirects(true);
-        conn.setRequestProperty("User-Agent", "SanderoScan-Updater");
-        conn.setRequestProperty("Accept",
-                "application/vnd.github+json, application/json");
+        conn.setRequestProperty("User-Agent",
+                "SanderoScan/" + currentVersionName()
+                        + " (Android; updater)");
+        conn.setRequestProperty("Accept", accept);
+        if (url.startsWith("https://api.github.com/")) {
+            conn.setRequestProperty("X-GitHub-Api-Version",
+                    "2022-11-28");
+        }
         conn.setUseCaches(false);
         conn.setRequestProperty("Cache-Control", "no-cache");
         conn.setRequestProperty("Pragma", "no-cache");

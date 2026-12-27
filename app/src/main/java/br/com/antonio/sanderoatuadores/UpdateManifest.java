@@ -5,6 +5,8 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Release do GitHub: versão pela tag e APK direto dos assets. */
 public final class UpdateManifest {
@@ -71,6 +73,57 @@ public final class UpdateManifest {
             return new UpdateManifest(version, fallbackUrl, fallbackName, notes);
         }
         throw new IOException("Release sem APK para baixar.");
+    }
+
+
+    private static final String REPO =
+            "https://github.com/antoniociceroara-netizen/Sandero-Scan";
+
+    /** Manifest direto pela tag: APK no padrao sandero-scan-<versao>.apk. */
+    public static UpdateManifest fromTag(String tag) throws IOException {
+        String version = tag == null ? "" : tag.trim();
+        if (version.startsWith("v") || version.startsWith("V")) {
+            version = version.substring(1);
+        }
+        if (!version.matches("[0-9]+(\\.[0-9]+)*")) {
+            throw new IOException("Tag da release sem versão válida.");
+        }
+        String name = "sandero-scan-" + version + ".apk";
+        return new UpdateManifest(version,
+                REPO + "/releases/download/v" + version + "/" + name,
+                name, "");
+    }
+
+    /**
+     * Fallback sem API: feed releases.atom. A API sem login tem limite
+     * baixo por IP e responde HTTP 403; o feed nao usa esse limite.
+     * A primeira entrada e a release mais recente.
+     */
+    public static UpdateManifest parseReleasesAtom(String xml)
+            throws IOException {
+        if (xml == null) throw new IOException("Feed de releases vazio.");
+        Matcher m = Pattern.compile(
+                "/releases/tag/(v[0-9]+(?:\\.[0-9]+)*)")
+                .matcher(xml);
+        if (!m.find()) {
+            throw new IOException("Feed de releases sem tag válida.");
+        }
+        return fromTag(m.group(1));
+    }
+
+    /** Fallback pelo redirect de releases/latest para releases/tag/vX. */
+    public static UpdateManifest parseLatestRedirect(String finalUrl)
+            throws IOException {
+        if (finalUrl == null) {
+            throw new IOException("Redirect de release vazio.");
+        }
+        Matcher m = Pattern.compile(
+                "/releases/tag/(v[0-9]+(?:\\.[0-9]+)*)")
+                .matcher(finalUrl);
+        if (!m.find()) {
+            throw new IOException("Redirect sem tag de release válida.");
+        }
+        return fromTag(m.group(1));
     }
 
     /** Compara certificados por conteúdo, não por referência dos arrays. */

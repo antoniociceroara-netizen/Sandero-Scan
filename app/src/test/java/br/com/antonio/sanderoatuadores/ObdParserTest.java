@@ -1696,6 +1696,24 @@ public final class ObdParserTest {
                     "{\"tag_name\":\"v3.1.7\",\"assets\":[]}");
             } catch (java.io.IOException e) { noApk = true; }
             check(noApk, "update release sem APK falha");
+            UpdateManifest atom = UpdateManifest.parseReleasesAtom(
+                    "<feed><entry><link href=\"https://github.com/"
+                    + "antoniociceroara-netizen/Sandero-Scan/releases/"
+                    + "tag/v3.1.20\"/></entry><entry><link href=\"https://"
+                    + "github.com/antoniociceroara-netizen/Sandero-Scan/"
+                    + "releases/tag/v3.1.19\"/></entry></feed>");
+            check(atom.versionName.equals("3.1.20")
+                    && atom.apkUrl.equals("https://github.com/"
+                            + "antoniociceroara-netizen/Sandero-Scan/"
+                            + "releases/download/v3.1.20/"
+                            + "sandero-scan-3.1.20.apk"),
+                    "update fallback releases.atom download direto");
+            UpdateManifest redir = UpdateManifest.parseLatestRedirect(
+                    "https://github.com/antoniociceroara-netizen/"
+                    + "Sandero-Scan/releases/tag/v3.1.20");
+            check(redir.versionName.equals("3.1.20")
+                    && redir.assetName.equals("sandero-scan-3.1.20.apk"),
+                    "update fallback redirect releases/latest");
             check(UpdateManifest.sameSignatures(
                     new byte[][]{{1, 2, 3}}, new byte[][]{{1, 2, 3}})
                     && !UpdateManifest.sameSignatures(
@@ -1722,8 +1740,17 @@ public final class ObdParserTest {
                     && updater.substring(helper).contains(
                             "try (InputStream in = new FileInputStream(apk);")
                     && updater.substring(helper).contains(
-                            "session.fsync(out);"),
-                    "update fecha streams antes do commit da sessao");
+                            "session.fsync(out);")
+                    && updater.contains("releases.atom")
+                    && updater.contains("releases/latest")
+                    && updater.contains("\"User-Agent\"")
+                    && updater.contains("application/vnd.github+json")
+                    && updater.contains("application/atom+xml")
+                    && updater.indexOf("fetchFromApi()")
+                            < updater.indexOf("fetchFromAtom()")
+                    && updater.indexOf("fetchFromAtom()")
+                            < updater.indexOf("fetchFromLatestRedirect()"),
+                    "update fecha streams e fallback apos HTTP 403");
         } catch (java.io.IOException e) {
             check(false, "update fonte AppUpdater: " + e.getMessage());
         }
