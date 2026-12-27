@@ -246,24 +246,28 @@ public final class DiagnosticInterpreter {
             double st = stft == null ? 0 : stft;
             double lt = ltft == null ? 0 : ltft;
             double total = st + lt;
+            String trimEvidence = "Curto " + fmtSigned(st)
+                    + "%, longo " + fmtSigned(lt)
+                    + "% (soma " + fmtSigned(total) + "%). "
+                    + fuelTrimContext(rpm, volts, coolant);
+            String repeatHotIdle = "Repetir com o motor quente "
+                    + "em marcha lenta.";
             if (Math.abs(total) >= 25 || Math.abs(lt) >= 20) {
                 alerts.add(new Alert(Severity.CRITICAL,
                         "Ajuste muito desviado",
-                        "Curto " + fmtSigned(st) + "%, longo " + fmtSigned(lt)
-                                + "% (soma " + fmtSigned(total) + "%).",
+                        trimEvidence,
                         total > 0
                                 ? "Ar falso, pressão baixa, bico ou sonda."
                                 : "Bico vazando, pressão alta ou sonda.",
-                        "Vácuo, pressão e sonda."));
+                        repeatHotIdle + " Vácuo, pressão e sonda."));
             } else if (Math.abs(total) >= 12 || Math.abs(lt) >= 10) {
                 alerts.add(new Alert(Severity.WARN,
                         "Ajuste desviado",
-                        "Curto " + fmtSigned(st) + "%, longo " + fmtSigned(lt)
-                                + "% (soma " + fmtSigned(total) + "%).",
+                        trimEvidence,
                         total > 0
                                 ? "Mistura pobre compensada."
                                 : "Mistura rica compensada.",
-                        "Repetir quente, em lenta."));
+                        repeatHotIdle));
             }
         }
         if (has(confirmedDtcs, "P0170") || has(pendingDtcs, "P0170")) {
@@ -349,6 +353,16 @@ public final class DiagnosticInterpreter {
                     "Gravar durante o sintoma."));
         }
         return alerts;
+    }
+
+    /** RPM, tensão e temperatura junto do ajuste (item 9). */
+    private static String fuelTrimContext(Double rpm, Double volts,
+                                          Double coolant) {
+        return "RPM " + (rpm == null ? "sem dados" : fmt(rpm, 0))
+                + " • Tensão " + (volts == null ? "sem dados"
+                        : fmt(volts, 2) + " V")
+                + " • Temperatura " + (coolant == null ? "sem dados"
+                        : fmt(coolant, 0) + " °C") + ".";
     }
 
     private static boolean has(List<String> codes, String wanted) {

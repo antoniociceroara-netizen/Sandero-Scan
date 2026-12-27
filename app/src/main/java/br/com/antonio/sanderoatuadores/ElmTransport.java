@@ -170,19 +170,22 @@ public final class ElmTransport {
 
     /**
      * Configuracao exata antes do primeiro pedido ao modulo
-     * (3.1.21): ATH1 para registrar a resposta completa,
-     * ATSH81<alvo>F1, ATWM81<alvo>F13E, ATIB10, ATSTFF, ATSP5 e
+     * (3.1.22): ATH1 para registrar a resposta completa,
+     * ATSH82<alvo>F1, ATWM81<alvo>F13E, ATIB10, ATSTFF, ATSP5 e
      * ATIIA<alvo>. Motor alvo 7A; UCH alvo 26. Sem variacoes de
-     * keyword check e sem cabecalho 82 nesta etapa: depois do
-     * BUS INIT OK (ou do primeiro pedido, se ATFI for recusado)
-     * envia-se 10C0 e em seguida 2180, na mesma sessao.
+     * keyword check. 10C0 e 2180 tem 2 bytes, por isso o ATSH
+     * declara 82; com 81 o clone truncava o pedido. O wakeup
+     * ATWM continua 81<alvo>F13E porque TesterPresent 3E tem
+     * 1 byte. Depois do BUS INIT OK (ou do primeiro pedido, se
+     * ATFI for recusado) envia-se 10C0 e em seguida 2180, na
+     * mesma sessao.
      */
     public static String[] renaultKwpExactSetupCommands(String address) {
         String addr = upper(address).trim();
         if (!addr.matches("[0-9A-F]{2}")) return new String[0];
         return new String[]{
                 "ATH1",
-                "ATSH81" + addr + "F1",
+                "ATSH82" + addr + "F1",
                 "ATWM81" + addr + "F13E",
                 "ATIB10",
                 "ATSTFF",
@@ -191,10 +194,10 @@ public final class ElmTransport {
         };
     }
 
-    /** Cabecalho exato da identificacao: 81<alvo>F1. */
+    /** Cabecalho exato de 10C0/2180 (2 bytes): 82<alvo>F1. */
     public static String renaultKwpExactHeader(String address) {
         String addr = upper(address).trim();
-        return addr.matches("[0-9A-F]{2}") ? "81" + addr + "F1" : "";
+        return addr.matches("[0-9A-F]{2}") ? "82" + addr + "F1" : "";
     }
 
     /** NO DATA isolado: repetir o pedido antes de reinicializar. */
@@ -285,19 +288,19 @@ public final class ElmTransport {
         return normalizeV42Transport(transport).startsWith("KWP_");
     }
 
-    /** Cabecalho exato da identificacao 2180: 817AF1. */
+    /** Cabecalho exato da identificacao 2180: 827AF1. */
     public static String v42TransportHeader(String transport) {
-        return isKwpTransport(transport) ? "817AF1" : "";
+        return isKwpTransport(transport) ? "827AF1" : "";
     }
 
     public static String v42TransportLabel(String transport) {
         String t = normalizeV42Transport(transport);
         if ("CAN".equals(t)) return "CAN ATSP6 7E0/7E8";
         if ("KWP_FAST_DYN".equals(t)) {
-            return "K-line KWP2000 rápido ATSP5 817AF1";
+            return "K-line KWP2000 rápido ATSP5 827AF1";
         }
         if ("KWP_SLOW_DYN".equals(t)) {
-            return "K-line KWP2000 lento ATSP4 817AF1";
+            return "K-line KWP2000 lento ATSP4 827AF1";
         }
         return "não detectado";
     }

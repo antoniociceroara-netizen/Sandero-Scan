@@ -4189,7 +4189,7 @@ public final class MainActivity extends Activity {
         card.addView(body("Somente leitura: AT e pedidos de leitura "
                 + "(01/02/03/07/09, 21xx, 22xxxx, 3E, 10C0/1081). "
                 + "Escrita, atuador e apagar falhas são bloqueados."));
-        card.addView(body("Ex.: ATI, ATRV, ATSP5, ATSH8126F1, ATFI, "
+        card.addView(body("Ex.: ATI, ATRV, ATSP5, ATSH8226F1, ATFI, "
                 + "2180. Um comando por vez."));
         terminalInput = new EditText(this);
         terminalInput.setHint("Comando (ex.: 2180)");

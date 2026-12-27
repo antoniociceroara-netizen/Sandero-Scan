@@ -43,7 +43,7 @@ public final class Elm327Client {
     // aplicativo. Reutilizado primeiro em testes/sensores; a
     // identificacao continua obrigatoria antes de qualquer atuador.
     private volatile String v42Transport = "";
-    // Identificacao exata usa ATSH81<alvo>F1 (10C0 depois 2180).
+    // Identificacao exata usa ATSH82<alvo>F1 (10C0/2180: 2 bytes).
     // Pedidos seguintes ao modulo ja identificado usam cabecalho
     // dinamico pelo tamanho real do pedido (82/83/...<alvo>F1).
     private volatile String v42Header = "";
@@ -890,9 +890,9 @@ public final class Elm327Client {
     }
 
     /**
-     * Identificacao exata do modulo K-line (3.1.21), somente
+     * Identificacao exata do modulo K-line (3.1.22), somente
      * leitura. Cada inicializacao: ATPC, espera de ~5 s,
-     * configuracao exata (ATH1, ATSH81<alvo>F1, ATWM81<alvo>F13E,
+     * configuracao exata (ATH1, ATSH82<alvo>F1, ATWM81<alvo>F13E,
      * ATIB10, ATSTFF, ATSP5, ATIIA<alvo>) e ATFI se ainda nao
      * recusado nesta conexao. Depois do BUS INIT OK envia 10C0 e
      * em seguida 2180, na mesma sessao, sem ATPC entre os dois.
@@ -1018,14 +1018,14 @@ public final class Elm327Client {
             UchCatalog.Identification ident =
                     UchCatalog.parseIdentification(identResponse);
             uchTransport = "KWP_FAST_DYN";
-            uchHeader = "8126F1";
+            uchHeader = "8226F1";
             currentAdapterMode = "UCH:" + uchTransport;
             diagnostic.append("\nTransporte UCH que respondeu: ")
-                    .append("sequencia exata ATSP5 8126F1 • ")
+                    .append("sequencia exata ATSP5 8226F1 • ")
                     .append(ident.describe());
             uchDiagnostic = diagnostic.toString();
             logger.log("Transporte UCH validado: sequencia exata"
-                    + " ATSP5 8126F1 • " + ident.describe());
+                    + " ATSP5 8226F1 • " + ident.describe());
             return identResponse;
         }
         diagnostic.append("\nTransporte UCH que respondeu: nenhum");
@@ -1071,7 +1071,7 @@ public final class Elm327Client {
     /**
      * Inicializacao exata K-line: ATPC e espera de ~5 s antes da
      * nova inicializacao, formatacao, configuracao exata antes do
-     * primeiro pedido (ATH1, ATSH81<alvo>F1, ATWM81<alvo>F13E,
+     * primeiro pedido (ATH1, ATSH82<alvo>F1, ATWM81<alvo>F13E,
      * ATIB10, ATSTFF, ATSP5, ATIIA<alvo>) e ATFI. Se ATFI
      * responder "?" nesta conexao, marca e nao repete ATFI nesta
      * conexao: o primeiro pedido inicia o barramento.
@@ -1461,7 +1461,7 @@ public final class Elm327Client {
      * Identifica a V42 somente por leitura. A definicao e CAN
      * (7E0/7E8), mas a conexao real deste Sandero e K-line
      * (ATDPN A5, CAN ERROR): usa a sequencia exata K-line
-     * (configuracao 817AF1, ATFI se nao recusado, 10C0 depois
+     * (configuracao 827AF1, ATFI se nao recusado, 10C0 depois
      * 2180 na mesma sessao) e compara o 6180 lido com o
      * AutoIdent da definicao CAN. Sem correspondencia do
      * AutoIdent, atuadores ficam bloqueados. CAN so e tentado
@@ -1509,14 +1509,14 @@ public final class Elm327Client {
         if (ident != null) {
             v42Transport = "KWP_FAST_DYN";
             v42Address = "7A";
-            v42Header = "817AF1";
+            v42Header = "827AF1";
             currentAdapterMode = "V42:" + v42Transport;
             diagnostic.append("\nTransporte V42 que respondeu: ")
-                    .append("sequencia exata ATSP5 817AF1 • ")
+                    .append("sequencia exata ATSP5 827AF1 • ")
                     .append(ident.describe());
             transportDiagnostic = diagnostic.toString();
             logger.log("Transporte V42 validado: sequencia exata"
-                    + " ATSP5 817AF1 • " + ident.describe());
+                    + " ATSP5 827AF1 • " + ident.describe());
             return ident;
         }
         if (!kwpKnown && connected) {
@@ -1966,7 +1966,7 @@ public final class Elm327Client {
             if (r != null) return r;
             r = tryObdTransport("ATSP5", "", request, diagnostic);
             if (r != null) return r;
-            r = tryObdTransport("ATSP5", "817AF1",
+            r = tryObdTransport("ATSP5", "827AF1",
                     request, diagnostic);
             if (r != null) return r;
             r = tryObdTransport("ATSP3", "686AF1",
@@ -1979,7 +1979,7 @@ public final class Elm327Client {
         String[][] order = {
                 {"ATSP0", ""},
                 {"ATSP6", ""},
-                {"ATSP5", "817AF1"},
+                {"ATSP5", "827AF1"},
                 {"ATSP3", "686AF1"}};
         String last = "NO DATA";
         for (String[] item : order) {

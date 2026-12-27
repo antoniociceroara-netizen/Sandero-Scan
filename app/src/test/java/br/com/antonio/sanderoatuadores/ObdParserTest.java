@@ -973,7 +973,7 @@ public final class ObdParserTest {
                 && !ElmTransport.isUsableResponse("CAN ERROR", "4100"),
                 "respostas CAN/K-line/OBD2 distinguidas");
         check(elmClient.contains("identifyExactKwp(")
-                && elmClient.contains("817AF1")
+                && elmClient.contains("827AF1")
                 && elmClient.contains("Transporte V42 que respondeu")
                 && elmClient.contains("Abra Terminal / log."),
                 "V42 exata K-line guarda transporte validado");
@@ -988,27 +988,30 @@ public final class ObdParserTest {
                 && mainActivity.contains("elm.readObd(cmd"),
                 "sensores OBD2 reutilizam K-line sem forcar CAN");
 
-        // 3.1.21: sequencia exata motor 7A / UCH 26, sem variantes.
+        // 3.1.22: sequencia exata motor 7A / UCH 26, sem variantes.
+        // 10C0/2180 tem 2 bytes: ATSH82; wakeup 3E segue ATWM81.
         check(java.util.Arrays.equals(
                         ElmTransport.renaultKwpExactSetupCommands("7A"),
-                        new String[]{"ATH1", "ATSH817AF1",
+                        new String[]{"ATH1", "ATSH827AF1",
                                 "ATWM817AF13E", "ATIB10", "ATSTFF",
                                 "ATSP5", "ATIIA7A"})
                 && java.util.Arrays.equals(
                         ElmTransport.renaultKwpExactSetupCommands("26"),
-                        new String[]{"ATH1", "ATSH8126F1",
+                        new String[]{"ATH1", "ATSH8226F1",
                                 "ATWM8126F13E", "ATIB10", "ATSTFF",
                                 "ATSP5", "ATIIA26"})
-                && "817AF1".equals(
+                && "827AF1".equals(
                         ElmTransport.renaultKwpExactHeader("7A"))
-                && "8126F1".equals(
+                && "8226F1".equals(
                         ElmTransport.renaultKwpExactHeader("26")),
                 "configuracao exata antes do primeiro pedido");
         check(elmClient.contains("initializeExactKwp(")
                 && elmClient.contains("sleepChecked(5000)")
                 && elmClient.contains("espera ~5s apos ATPC")
-                && elmClient.contains("817AF1")
-                && elmClient.contains("8126F1"),
+                && elmClient.contains("827AF1")
+                && elmClient.contains("8226F1")
+                && !elmClient.contains("ATSH817AF1")
+                && !elmClient.contains("ATSH8126F1"),
                 "ATPC espera 5s antes de nova inicializacao");
         int exactStart = elmClient.indexOf(
                 "private <T> T identifyExactKwp(");
@@ -1118,8 +1121,8 @@ public final class ObdParserTest {
                 && "AT SI".equals(ElmTransport.spacedAtCommand("ATSI"))
                 && "AT IIA 26".equals(
                         ElmTransport.spacedAtCommand("ATIIA26"))
-                && "AT SH 81 26 F1".equals(
-                        ElmTransport.spacedAtCommand("ATSH8126F1"))
+                && "AT SH 82 26 F1".equals(
+                        ElmTransport.spacedAtCommand("ATSH8226F1"))
                 && "AT WM 81 26 F1 3E".equals(
                         ElmTransport.spacedAtCommand("ATWM8126F13E")),
                 "comandos espacados clone UCH/motor");
@@ -1181,7 +1184,7 @@ public final class ObdParserTest {
                                 "ATAL", "ATST64"})
                 && java.util.Arrays.equals(
                         ElmTransport.renaultKwpExactSetupCommands("7A"),
-                        new String[]{"ATH1", "ATSH817AF1",
+                        new String[]{"ATH1", "ATSH827AF1",
                                 "ATWM817AF13E", "ATIB10", "ATSTFF",
                                 "ATSP5", "ATIIA7A"})
                 && elmClient.contains("genericObdInitCommands()"),
@@ -1229,6 +1232,40 @@ public final class ObdParserTest {
                 && mainActivity.contains("fuelTrimContextViews")
                 && mainActivity.contains("sensor.pid == 0x06"),
                 "ajuste combustivel com RPM tensao temperatura e aviso");
+        // Item 9 nos alertas: moderado e critico mostram RPM,
+        // tensao e temperatura e pedem repetir quente em lenta.
+        java.util.Map<Integer, Double> moderateTrim =
+                new java.util.HashMap<>();
+        moderateTrim.put(0x0C, 750.0);
+        moderateTrim.put(0x05, 62.0);
+        moderateTrim.put(0x06, 8.0);
+        moderateTrim.put(0x07, 14.0);
+        String moderateAlert = alertText(
+                DiagnosticInterpreter.interpret(moderateTrim,
+                        java.util.Collections.<String>emptyList(),
+                        java.util.Collections.<String>emptyList(), 14.1),
+                "Ajuste desviado");
+        java.util.Map<Integer, Double> criticalTrim =
+                new java.util.HashMap<>(moderateTrim);
+        criticalTrim.put(0x06, 12.0);
+        criticalTrim.put(0x07, 16.0);
+        String criticalAlert = alertText(
+                DiagnosticInterpreter.interpret(criticalTrim,
+                        java.util.Collections.<String>emptyList(),
+                        java.util.Collections.<String>emptyList(), 14.1),
+                "Ajuste muito desviado");
+        check(moderateAlert.contains("RPM 750")
+                && moderateAlert.contains("Tensão 14,10 V")
+                && moderateAlert.contains("Temperatura 62 °C")
+                && moderateAlert.contains(
+                        "Repetir com o motor quente em marcha lenta"),
+                "alerta moderado ajuste com contexto e repetir quente");
+        check(criticalAlert.contains("RPM 750")
+                && criticalAlert.contains("Tensão 14,10 V")
+                && criticalAlert.contains("Temperatura 62 °C")
+                && criticalAlert.contains(
+                        "Repetir com o motor quente em marcha lenta"),
+                "alerta critico ajuste com contexto e repetir quente");
         // Terminal manual somente leitura.
         for (String terminalAllowed : new String[]{"AT", "ATI", "ATRV",
                 "ATDP", "ATDPN", "ATSP5", "ATSP4", "ATSH8226F1",
@@ -1468,6 +1505,15 @@ public final class ObdParserTest {
             + "}}";
     }
 
+    private static String alertText(
+            java.util.List<DiagnosticInterpreter.Alert> alerts,
+            String title) {
+        for (DiagnosticInterpreter.Alert a : alerts) {
+            if (a.title.equals(title)) return a.toText();
+        }
+        return "";
+    }
+
     private static boolean hasAlert(
             java.util.List<DiagnosticInterpreter.Alert> alerts, String part) {
         for (DiagnosticInterpreter.Alert a : alerts) {
@@ -1693,12 +1739,12 @@ public final class ObdParserTest {
                 "54 perfis CAN Renault, sessoes 10C0/1003");
         check(java.util.Arrays.equals(
                 ElmTransport.renaultKwpExactSetupCommands("7A"),
-                new String[]{"ATH1", "ATSH817AF1", "ATWM817AF13E",
+                new String[]{"ATH1", "ATSH827AF1", "ATWM817AF13E",
                         "ATIB10", "ATSTFF", "ATSP5", "ATIIA7A"}),
                 "exata motor ATIIA7A");
         check(java.util.Arrays.equals(
                 ElmTransport.renaultKwpExactSetupCommands("26"),
-                new String[]{"ATH1", "ATSH8126F1", "ATWM8126F13E",
+                new String[]{"ATH1", "ATSH8226F1", "ATWM8126F13E",
                         "ATIB10", "ATSTFF", "ATSP5", "ATIIA26"}),
                 "exata UCH ATIIA26");
     }
