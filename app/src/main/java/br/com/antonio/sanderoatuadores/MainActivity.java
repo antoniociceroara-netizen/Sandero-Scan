@@ -3596,7 +3596,11 @@ public final class MainActivity extends Activity {
         startLive();
     }
 
-    /** Leitura continua: OBD2 todo ciclo, V42 a cada 5 ciclos. */
+    /**
+     * Leitura continua em tiers (ElmTransport.shouldReadLivePid):
+     * rapidos todo ciclo, medios a cada 3, lentos a cada 10;
+     * ciclo 0 le todos. V42 a cada 5 ciclos, so apos identificado.
+     */
     private void startLive() {
         if (liveRunning || !elm.isConnected()) return;
         skipV42 = false;
@@ -3612,7 +3616,7 @@ public final class MainActivity extends Activity {
                     // Auditoria: V42 no loop so apos 6180 compativel;
                     // antes disso nao atrasar o OBD2 generico.
                     readSensors(motorIdentified && liveCycle % 5 == 0,
-                            true);
+                            true, liveCycle);
                     liveCycle++;
                     ui.post(() -> {
                         updateSensorValues();
@@ -3700,8 +3704,17 @@ public final class MainActivity extends Activity {
 
     private void readSensors(boolean includeV42, boolean publishEach)
             throws IOException {
+        readSensors(includeV42, publishEach, -1);
+    }
+
+    private void readSensors(boolean includeV42, boolean publishEach,
+                             int cycle) throws IOException {
         if (supportedPids == null) supportedPids = discoverPids();
         for (int pid : LIVE_PID_ORDER) {
+            if (cycle >= 0
+                    && !ElmTransport.shouldReadLivePid(pid, cycle)) {
+                continue;
+            }
             if (!supportedPids.isEmpty() && !supportedPids.contains(pid)) {
                 lastValues.remove(pid);
                 continue;
@@ -3715,16 +3728,19 @@ public final class MainActivity extends Activity {
                 lastValues.put(pid, value);
             }
             if (publishEach) {
-                boolean fastPid = pid == 0x0C || pid == 0x14
-                        || pid == 0x15;
+                boolean fastPid = ElmTransport.livePidTier(pid) == 1;
                 ui.post(() -> {
                     updateSensorValues();
                     if (fastPid) refreshChart();
                 });
             }
         }
-        String voltage = elm.safeCommand("ATRV", 3000);
-        if (!voltage.isEmpty()) connectorVoltage = firstLine(voltage);
+        if (cycle <= 0 || cycle % 10 == 0) {
+            String voltage = elm.safeCommand("ATRV", 3000);
+            if (!voltage.isEmpty()) {
+                connectorVoltage = firstLine(voltage);
+            }
+        }
         if (includeV42) lastV42Values.clear();
         if (includeV42 && !skipV42) {
             try {

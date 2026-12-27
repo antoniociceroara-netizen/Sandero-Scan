@@ -56,7 +56,15 @@ public final class Elm327Client {
             "Tentativas UCH: ainda não testadas.";
     private volatile String obdTransport = "";
     private volatile String obdHeader = "";
-    private volatile String currentAdapterMode = "";
+    // Cache do modo/cabecalho ativo ("OBD", "V42:...", "UCH:..."),
+    // para nao reenviar setup AT a cada pedido. Nao pula
+    // identificacao: ATPC/restauracao/terminal/desconexao voltam
+    // para UNKNOWN e a proxima operacao reconfigura e identifica.
+    private volatile String activeHeaderMode = "UNKNOWN";
+    // Sessao estendida KWP aberta (50C0) e ultimo trafego nela,
+    // para TesterPresent 3E01 apos ~2,5 s ocioso.
+    private volatile String kwpSessionAddress = "";
+    private volatile long lastKwpTrafficMs = 0L;
     private volatile String lastProtocolNumber = "";
     private volatile boolean obdDetectionFailed;
     // Capacidades ausentes neste clone; nao repetir tentativas
@@ -96,6 +104,47 @@ public final class Elm327Client {
                     : refusedAdapterCommands.toString());
         }
         return out.toString();
+    }
+
+    private void clearKwpSession() {
+        kwpSessionAddress = "";
+        lastKwpTrafficMs = 0L;
+    }
+
+    private void markKwpTraffic(String address) {
+        if (address != null && address.equals(kwpSessionAddress)) {
+            lastKwpTrafficMs = System.currentTimeMillis();
+        }
+    }
+
+    /**
+     * Keep-alive da sessao estendida: TesterPresent 3E01 somente
+     * se a sessao 50C0 deste modulo ja foi aberta e identificada
+     * (modo V42/UCH), apos ~2,5 s sem trafego KWP e antes do
+     * proximo pedido. Nunca antes de identificar, nunca em OBD2
+     * generico/CAN e nunca no lugar de Stop/sessao padrao.
+     */
+    private void ensureKwpKeepAlive(String address, String request)
+            throws IOException {
+        if (!address.equals(kwpSessionAddress)
+                || lastKwpTrafficMs <= 0L
+                || System.currentTimeMillis() - lastKwpTrafficMs < 2500L
+                || request.startsWith("3E")
+                || request.startsWith("1081")
+                || !(activeHeaderMode.startsWith("V42:")
+                        || activeHeaderMode.startsWith("UCH:"))) {
+            return;
+        }
+        logger.log("Keep-alive KWP " + address
+                + ": 3E01 apos ocioso");
+        String response = kwpRequestInternal(address, "3E01", 2000,
+                null, null, null);
+        if (ElmTransport.isNegativeResponse(response, "3E")
+                || ElmTransport.isNoData(response)) {
+            logger.log("Keep-alive KWP sem confirmacao: "
+                    + oneLine(response));
+            clearKwpSession();
+        }
     }
 
     /** Identifica o motor (somente leitura) e restaura o adaptador. */
@@ -188,7 +237,8 @@ public final class Elm327Client {
             in = candidate.getInputStream();
             out = candidate.getOutputStream();
             connected = true;
-            currentAdapterMode = "";
+            activeHeaderMode = "UNKNOWN";
+            clearKwpSession();
             currentKwpAddress = "";
             currentKwpHeader = "";
             slowInitUnsupported = false;
@@ -210,7 +260,8 @@ public final class Elm327Client {
     public void closeQuietly() {
         closeCount++;
         connected = false;
-        currentAdapterMode = "";
+        activeHeaderMode = "UNKNOWN";
+        clearKwpSession();
         currentKwpAddress = "";
         currentKwpHeader = "";
         BluetoothSocket s = socket;
@@ -246,7 +297,8 @@ public final class Elm327Client {
         if (!connected) {
             throw new IOException("Adaptador não conectado.");
         }
-        currentAdapterMode = "";
+        activeHeaderMode = "UNKNOWN";
+        clearKwpSession();
         currentKwpAddress = "";
         currentKwpHeader = "";
         return rawCommand(decision.command, decision.timeoutMs);
@@ -330,14 +382,17 @@ public final class Elm327Client {
     }
 
     /**
-     * Drena bytes/respostas atrasadas antes de trocar protocolo.
+     * Ressincronia segura: drena bytes/respostas atrasadas antes
+     * de trocar protocolo. Nao envia CR solto: no ELM327, CR sem
+     * comando repete o ultimo comando, o que poderia repetir um
+     * pedido ao carro. Timeout sem prompt continua fechando.
      * Clone pode entregar SEARCHING/CAN ERROR/UNABLE depois do
      * prompt anterior; sem drenar, essa resposta e atribuida ao
      * proximo AT (ex.: falso "sem suporte a ATSP5: CAN ERROR").
      * Espera prompt/quietude curta, registra e descarta somente
      * o que ja estava pendente; nao envia comando ao carro.
      */
-    private String drainPendingAdapterResponses(String label,
+    private String resyncAdapter(String label,
                                                 StringBuilder attempts,
                                                 StringBuilder diagnostic)
             throws IOException {
@@ -419,7 +474,7 @@ public final class Elm327Client {
                                              StringBuilder diagnostic)
             throws IOException {
         for (String cmd : new String[]{"ATE0", "ATL0", "ATS0", "ATAL"}) {
-            diagnosticAdapterCommand(cmd, false, label, attempts,
+            sendAtAdaptive(cmd, false, label, attempts,
                     diagnostic);
         }
     }
@@ -597,6 +652,7 @@ public final class Elm327Client {
                 try {
                         String r = v42Request(
                                 plan.defaultSessionRequest.sentBytes, 5000);
+                        clearKwpSession();
                         logger.log("Sessao padrao: "
                                 + plan.defaultSessionRequest.name + " -> "
                                 + plan.defaultSessionRequest.sentBytes
@@ -885,10 +941,13 @@ public final class Elm327Client {
                         || UchCatalog.positive(response, "50"))) {
             throw new IOException("Sessão UCH recusada: " + response.trim());
         }
+        kwpSessionAddress = "26";
+        lastKwpTrafficMs = System.currentTimeMillis();
     }
 
     /** Definicao UCH nao tem 1081: fecha pelo adaptador (ATPC). */
     private void exitUchSession() {
+        clearKwpSession();
         if (!connected) return;
         try {
             String response = rawCommand("ATPC", 3000);
@@ -924,6 +983,7 @@ public final class Elm327Client {
             String session = requestWithNoDataRepeats("10C0",
                     attemptLabel, attempts, diagnostic);
             if (!normalizeHex(session).contains("50C0")) {
+                clearKwpSession();
                 diagnostic.append("\n- ").append(attemptLabel)
                         .append(" sessao nao aberta: sem 50C0"
                                 + " (sessao aberta so com 50C0 e 6180)");
@@ -931,11 +991,14 @@ public final class Elm327Client {
                         + " sem 50C0; sessao nao aberta");
                 continue;
             }
+            kwpSessionAddress = address;
+            lastKwpTrafficMs = System.currentTimeMillis();
             // Mesma sessao: nenhum ATPC entre 10C0 e 2180.
             long sessionOpenMs = System.currentTimeMillis();
             String identResponse = requestWithNoDataRepeats("2180",
                     attemptLabel, attempts, diagnostic);
             long elapsedMs = System.currentTimeMillis() - sessionOpenMs;
+            markKwpTraffic(address);
             diagnostic.append("\n- ").append(attemptLabel)
                     .append(" tempo 50C0->2180 elapsedMs=")
                     .append(elapsedMs);
@@ -1037,7 +1100,7 @@ public final class Elm327Client {
                     UchCatalog.parseIdentification(identResponse);
             uchTransport = "KWP_FAST_DYN";
             uchHeader = "8226F1";
-            currentAdapterMode = "UCH:" + uchTransport;
+            activeHeaderMode = "UCH:" + uchTransport;
             diagnostic.append("\nTransporte UCH que respondeu: ")
                     .append("sequencia exata ATSP5 8226F1 • ")
                     .append(ident.describe());
@@ -1109,12 +1172,12 @@ public final class Elm327Client {
         for (String cmd
                 : ElmTransport.renaultKwpExactSetupCommands(address)) {
             // Auditoria B: forma espacada se compacta recusada.
-            diagnosticAdapterCommand(cmd, false, label, attempts,
+            sendAtAdaptive(cmd, false, label, attempts,
                     diagnostic);
         }
         currentKwpAddress = address;
         currentKwpHeader = ElmTransport.renaultKwpExactHeader(address);
-        currentAdapterMode = "";
+        activeHeaderMode = "UNKNOWN";
         if (fastInitUnsupported) {
             diagnostic.append("\n- ").append(label)
                     .append(" ATFI recusado antes nesta conexao;"
@@ -1151,17 +1214,21 @@ public final class Elm327Client {
     }
 
     /**
-     * Comando AT de formatacao/cabecalho: completo no
+     * Handshake adaptativo de comando AT: completo no
      * diagnostico, curto nas tentativas (so falha/retry entra).
-     * Clone que recusa recebe a outra forma (espacada/compacta)
-     * uma vez, exceto ATFI, que nunca e repetido nesta conexao
-     * depois de recusado.
+     * Clone que recusa a forma compacta recebe a espacada (e
+     * vice-versa) uma vez; comando so e lembrado como recusado
+     * depois que as duas formas falham. ATFI nunca e repetido
+     * nesta conexao depois de recusado. Resposta atrasada de
+     * barramento drena e repete o AT, sem virar recusa.
      */
-    private String diagnosticAdapterCommand(String cmd, boolean required,
+    private String sendAtAdaptive(String cmd, boolean required,
                                             String label,
                                             StringBuilder attempts,
                                             StringBuilder diagnostic)
             throws IOException {
+        if (attempts == null) attempts = new StringBuilder();
+        if (diagnostic == null) diagnostic = new StringBuilder();
         if (refusedAdapterCommands.contains(
                 cmd.trim().toUpperCase(java.util.Locale.US))) {
             String alternate = cmd.contains(" ")
@@ -1190,7 +1257,7 @@ public final class Elm327Client {
         if (ElmTransport.isStaleBusResponse(response)) {
             attempts.append(label).append(" ").append(cmd).append("=")
                     .append(oneLine(response)).append("; ");
-            drainPendingAdapterResponses(label + " após " + cmd,
+            resyncAdapter(label + " após " + cmd,
                     attempts, diagnostic);
             response = rawCommand(cmd, 5000);
             diagnostic.append("\n- ").append(label).append(" ")
@@ -1251,6 +1318,7 @@ public final class Elm327Client {
     private void cleanKwpReset(String label, StringBuilder attempts,
                                StringBuilder diagnostic)
             throws IOException {
+        clearKwpSession();
         if (!connected) return;
         try {
             String closed = rawCommand("ATPC", 3000);
@@ -1273,8 +1341,8 @@ public final class Elm327Client {
                     .append(" ATPC/ATWS <= erro: ")
                     .append(e.getMessage());
         }
-        drainPendingAdapterResponses(label, attempts, diagnostic);
-        currentAdapterMode = "";
+        resyncAdapter(label, attempts, diagnostic);
+        activeHeaderMode = "UNKNOWN";
         currentKwpAddress = "";
         currentKwpHeader = "";
         diagnostic.append("\n- ").append(label)
@@ -1394,6 +1462,16 @@ public final class Elm327Client {
                               StringBuilder attempts,
                               StringBuilder diagnostic)
             throws IOException {
+        ensureKwpKeepAlive(address, request);
+        return kwpRequestInternal(address, request, timeoutMs, label,
+                attempts, diagnostic);
+    }
+
+    private String kwpRequestInternal(String address, String request,
+                              long timeoutMs, String label,
+                              StringBuilder attempts,
+                              StringBuilder diagnostic)
+            throws IOException {
         String header = ElmTransport.kwpHeader(address, request);
         if (header.isEmpty()) {
             throw new IOException("Pedido KWP inválido: " + request);
@@ -1403,7 +1481,7 @@ public final class Elm327Client {
             String cmd = ElmTransport.kwpHeaderCommand(address,
                     request);
             if (diagnostic != null) {
-                diagnosticAdapterCommand(cmd, true, label, attempts,
+                sendAtAdaptive(cmd, true, label, attempts,
                         diagnostic);
             } else {
                 adapterCommand(cmd, true);
@@ -1411,7 +1489,9 @@ public final class Elm327Client {
             currentKwpAddress = address;
             currentKwpHeader = header;
         }
-        return rawCommand(request, timeoutMs);
+        String response = rawCommand(request, timeoutMs);
+        markKwpTraffic(address);
+        return response;
     }
 
     private String kwpRequest(String address, String request,
@@ -1424,7 +1504,7 @@ public final class Elm327Client {
     private String v42Request(String request, long timeoutMs)
             throws IOException {
         if (ElmTransport.isKwpTransport(v42Transport)
-                && currentAdapterMode.startsWith("V42:")) {
+                && activeHeaderMode.startsWith("V42:")) {
             return kwpRequest(v42Address, request, timeoutMs);
         }
         return rawCommand(request, timeoutMs);
@@ -1449,8 +1529,7 @@ public final class Elm327Client {
     }
 
     private static String normalizeHex(String s) {
-        return s == null ? "" : s.toUpperCase(java.util.Locale.US)
-                .replaceAll("[^0-9A-F]", "");
+        return ElmTransport.extractCleanHex(s);
     }
 
     /**
@@ -1462,11 +1541,12 @@ public final class Elm327Client {
      * desconecta para nao deixar wakeup/protocolo alterado.
      */
     private void restoreReadOnlyAdapter() {
+        clearKwpSession();
         if (!connected) return;
         try {
             String closed = rawCommand("ATPC", 3000);
             logger.log("ATPC na restauracao <= " + oneLine(closed));
-            drainPendingAdapterResponses("restauração", null, null);
+            resyncAdapter("restauração", null, null);
             String defaults = rawCommand("ATD", 3000);
             if (ElmTransport.isAdapterRefusal(defaults)) {
                 String warm = rawCommand("ATWS", 5000);
@@ -1476,12 +1556,12 @@ public final class Elm327Client {
                     logger.log("ATWS recusado; ATZ <= "
                             + oneLine(reset));
                 }
-                drainPendingAdapterResponses("restauração", null, null);
+                resyncAdapter("restauração", null, null);
             }
             adapterFormatting(false);
             adapterCommand("ATAT1", false);
             adapterCommand("ATSP0", false);
-            currentAdapterMode = "";
+            activeHeaderMode = "UNKNOWN";
             currentKwpAddress = "";
             currentKwpHeader = "";
         } catch (Exception e) {
@@ -1535,7 +1615,7 @@ public final class Elm327Client {
                     "Central incompatível")) {
                 v42Transport = "";
                 v42Header = "";
-                currentAdapterMode = "";
+                activeHeaderMode = "UNKNOWN";
             }
             transportDiagnostic = diagnostic.toString();
             throw e;
@@ -1544,7 +1624,7 @@ public final class Elm327Client {
             v42Transport = "KWP_FAST_DYN";
             v42Address = "7A";
             v42Header = "827AF1";
-            currentAdapterMode = "V42:" + v42Transport;
+            activeHeaderMode = "V42:" + v42Transport;
             diagnostic.append("\nTransporte V42 que respondeu: ")
                     .append("sequencia exata ATSP5 827AF1 • ")
                     .append(ident.describe());
@@ -1564,7 +1644,7 @@ public final class Elm327Client {
                 if (canIdent != null) {
                     v42Transport = "CAN";
                     v42Header = "7E0";
-                    currentAdapterMode = "V42:CAN";
+                    activeHeaderMode = "V42:CAN";
                     diagnostic.append(
                             "\nTransporte V42 que respondeu: ")
                             .append("CAN 7E0/7E8 • ")
@@ -1683,10 +1763,11 @@ public final class Elm327Client {
                                        boolean strictFilter,
                                        boolean headers)
             throws IOException {
+        clearKwpSession();
         if (!d.elmInitCommands.isEmpty() && strictFilter) {
             // Comandos AT importados so configuram o adaptador;
             // plano XML sem 6180 ja nasce bloqueado em DdtDefinition.
-            drainPendingAdapterResponses("CAN importado", null, null);
+            resyncAdapter("CAN importado", null, null);
             for (String cmd : d.elmInitCommands) {
                 adapterCommand(cmd, true);
             }
@@ -1708,7 +1789,7 @@ public final class Elm327Client {
         // Fecha protocolo/wakeup anterior e drena CAN ERROR/
         // SEARCHING atrasado antes de atribuir resposta ao ATSP.
         adapterCommand("ATPC", false);
-        drainPendingAdapterResponses("CAN", null, null);
+        resyncAdapter("CAN", null, null);
         adapterFormatting(headers);
         // Sequencia fixa antes de 2180: protocolo CAN explicito,
         // cabecalho, filtro opcional, formatacao automatica e
@@ -1743,56 +1824,9 @@ public final class Elm327Client {
                     + " nao repetir");
             return "?";
         }
-        if (refusedAdapterCommands.contains(
-                cmd.trim().toUpperCase(java.util.Locale.US))) {
-            String alternate = cmd.contains(" ")
-                    ? ElmTransport.compactAtCommand(cmd)
-                    : ElmTransport.spacedAtCommand(cmd);
-            if (refusedAdapterCommands.contains(
-                    alternate.trim().toUpperCase(java.util.Locale.US))) {
-                if (required) {
-                    throw new IOException("Adaptador nao aplica " + cmd
-                            + " (recusado antes nesta conexao).");
-                }
-                logger.log(cmd + " recusado antes; nao repetir");
-                return "?";
-            }
-            logger.log(cmd + " recusado antes; usando " + alternate);
-            cmd = alternate;
-        }
-        String response = rawCommand(cmd, 5000);
-        if (ElmTransport.isStaleBusResponse(response)) {
-            logger.log("Resposta de barramento atrasada em " + cmd
-                    + " <= " + oneLine(response)
-                    + "; drenando e repetindo o AT");
-            drainPendingAdapterResponses("antes de repetir " + cmd,
-                    null, null);
-            response = rawCommand(cmd, 5000);
-            if (ElmTransport.isStaleBusResponse(response)) {
-                logger.log(cmd + " ainda com resposta atrasada <= "
-                        + oneLine(response) + "; continuando");
-                return response;
-            }
-        }
-        if (ElmTransport.isAdapterRefusal(response)
-                && !"ATFI".equals(ElmTransport.compactAtCommand(cmd))) {
-            String retry = cmd.contains(" ")
-                    ? ElmTransport.compactAtCommand(cmd)
-                    : ElmTransport.spacedAtCommand(cmd);
-            logger.log(cmd + " <= " + oneLine(response)
-                    + "; repetindo como " + retry);
-            response = rawCommand(retry, 5000);
-            if (ElmTransport.isAdapterRefusal(response)) {
-                rememberRefused(cmd, "?");
-                rememberRefused(retry, response);
-            }
-            cmd = retry;
-        }
-        if (required && !ElmTransport.isAdapterOk(response)) {
-            throw new IOException("Adaptador não aplicou " + cmd
-                    + ": " + oneLine(response) + ".");
-        }
-        if (ElmTransport.isAdapterRefusal(response)) {
+        String response = sendAtAdaptive(cmd, required, "adaptador",
+                null, null);
+        if (!required && ElmTransport.isAdapterRefusal(response)) {
             logger.log("Comando opcional não aplicado pelo adaptador: "
                     + cmd + " <= " + oneLine(response));
         }
@@ -1808,9 +1842,7 @@ public final class Elm327Client {
     private static void validateDdtResponse(
             DdtDefinition.RequestDef request, String response)
             throws IOException {
-        String hex = response == null ? ""
-                : response.toUpperCase(java.util.Locale.US)
-                        .replaceAll("[^0-9A-F]", "");
+        String hex = ElmTransport.extractCleanHex(response);
         if (hex.contains("7F") && request.sentBytes.length() >= 2
                 && hex.contains("7F" + request.sentBytes.substring(0, 2))) {
             throw new IOException("Comando recusado: "
@@ -1858,7 +1890,7 @@ public final class Elm327Client {
                 logger.log(cmd + " recusado; continuando inicializacao");
             }
         }
-        drainPendingAdapterResponses("inicialização", null, null);
+        resyncAdapter("inicialização", null, null);
         result.version = safeCommand("ATI", 3000);
         result.voltage = safeCommand("ATRV", 3000);
         result.protocol = safeCommand("ATDP", 3000);
@@ -1901,7 +1933,7 @@ public final class Elm327Client {
                     + cmd);
         }
         if (!obdTransport.isEmpty()
-                && "OBD".equals(currentAdapterMode)) {
+                && "OBD".equals(activeHeaderMode)) {
             boolean kwp = "ATSP4".equals(obdTransport)
                     || "ATSP5".equals(obdTransport);
             String wire = ElmTransport.obdMode01Request(cmd, kwp);
@@ -1913,7 +1945,7 @@ public final class Elm327Client {
             if (!ElmTransport.isNoData(response)) return response;
             logger.log("OBD2 sem resposta no transporte guardado; "
                     + "reinicializando " + obdTransport);
-            currentAdapterMode = "";
+            activeHeaderMode = "UNKNOWN";
         }
         if (!obdTransport.isEmpty()) {
             StringBuilder diagnostic = new StringBuilder(
@@ -1962,7 +1994,7 @@ public final class Elm327Client {
      */
     public String clearFaults() throws IOException {
         if (obdTransport.isEmpty()
-                || !"OBD".equals(currentAdapterMode)) {
+                || !"OBD".equals(activeHeaderMode)) {
             String probe = readObd("0100", 8000);
             if (!normalizeHex(probe).contains("4100")) {
                 throw new IOException("Sem transporte OBD2 validado; "
@@ -2052,7 +2084,7 @@ public final class Elm327Client {
         try {
             if ("ATSP0".equals(protocol) || "ATSP6".equals(protocol)) {
                 adapterCommand("ATPC", false);
-                drainPendingAdapterResponses(label, null, diagnostic);
+                resyncAdapter(label, null, diagnostic);
                 adapterFormatting(false);
                 adapterCommand(protocol, true);
                 if ("ATSP6".equals(protocol)) {
@@ -2068,7 +2100,7 @@ public final class Elm327Client {
                     obdTransport = protocol;
                     obdHeader = "";
                     obdDetectionFailed = false;
-                    currentAdapterMode = "OBD";
+                    activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label);
                     return response;
                 }
@@ -2091,7 +2123,7 @@ public final class Elm327Client {
                     obdHeader = ElmTransport.kwpHeader(address,
                             request);
                     obdDetectionFailed = false;
-                    currentAdapterMode = "OBD";
+                    activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label);
                     return response;
                 }
@@ -2107,7 +2139,7 @@ public final class Elm327Client {
                     : new String[]{"AT SI", "direto"};
             for (String method : methods) {
                 adapterCommand("ATPC", false);
-                drainPendingAdapterResponses(label, null, diagnostic);
+                resyncAdapter(label, null, diagnostic);
                 adapterFormatting(false);
                 if (!header.isEmpty()) {
                     adapterCommand(ElmTransport.spacedAtCommand(
@@ -2153,7 +2185,7 @@ public final class Elm327Client {
                     obdTransport = protocol;
                     obdHeader = header;
                     obdDetectionFailed = false;
-                    currentAdapterMode = "OBD";
+                    activeHeaderMode = "OBD";
                     logger.log("Transporte OBD2 validado: " + label
                             + " (" + method + ")");
                     return response;

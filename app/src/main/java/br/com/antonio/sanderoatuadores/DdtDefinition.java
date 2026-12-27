@@ -951,8 +951,8 @@ public final class DdtDefinition {
     private static byte[] extractPayload6180(String response) {
         if (response == null) return null;
         String upper = response.toUpperCase(Locale.US);
-        if (upper.contains("NO DATA") || upper.contains("UNABLE")
-                || upper.contains("ERROR") || upper.contains("7F21")) {
+        if (upper.contains("7F21")
+                || !ElmTransport.extractCleanHex(upper).contains("6180")) {
             return null;
         }
         // Quadros CAN com cabecalho: remontar tirando id e PCI.
@@ -1418,9 +1418,7 @@ public final class DdtDefinition {
     }
 
     static String normalizeHex(String s) {
-        if (s == null) return "";
-        return stripStatusLines(s)
-                .replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.US);
+        return ElmTransport.extractCleanHex(s);
     }
 
     /** Linhas de status nao viram hex espurio (SEARCHING etc.). */

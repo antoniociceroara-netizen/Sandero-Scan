@@ -438,8 +438,7 @@ public final class UchCatalog {
     }
 
     private static String normalize(String response) {
-        return response == null ? "" : stripStatusLines(response)
-                .replaceAll("[^0-9A-F]", "");
+        return ElmTransport.extractCleanHex(response);
     }
 
     /** Linhas de status nao viram hex espurio (SEARCHING etc.). */

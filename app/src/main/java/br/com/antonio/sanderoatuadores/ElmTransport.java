@@ -151,6 +151,9 @@ public final class ElmTransport {
                 }
                 value = bytes.toString();
             }
+            if (prefix.length() == 1 && value.length() == 1) {
+                return "AT " + prefix + value;
+            }
             return "AT " + prefix + (value.isEmpty() ? "" : " " + value);
         }
         return "AT " + rest;
@@ -159,6 +162,43 @@ public final class ElmTransport {
     /** Forma compacta, para retry se o clone recusar a espacada. */
     public static String compactAtCommand(String command) {
         return upper(command).replaceAll("\\s+", "");
+    }
+
+    /** Nome do guia de melhorias para a forma espacada aceita por clones. */
+    public static String spacedAtVariant(String command) {
+        return spacedAtCommand(command);
+    }
+
+    /**
+     * Sanitiza a resposta bruta segmento a segmento antes de extrair
+     * hex. Status do ELM (SEARCHING, STOPPED, BUS INIT, NO DATA,
+     * CAN ERROR, BUFFER FULL, UNABLE, ERROR e "?") e eco de comando
+     * AT nunca viram bytes: as letras A-F dessas palavras nao podem
+     * contaminar 6180, 61D0, PID ou DTC. Se um quadro valido vier no
+     * mesmo segmento que o status, so a frase de status e removida e
+     * o quadro e preservado. Indices de linha ("0:") sao descartados.
+     */
+    public static String extractCleanHex(String rawResponse) {
+        if (rawResponse == null || rawResponse.isEmpty()) return "";
+        StringBuilder hex = new StringBuilder();
+        for (String rawLine : upper(rawResponse).split("[\\r\\n|]+")) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || ">".equals(line)) continue;
+            if (line.matches("AT[A-Z0-9 ]+")) continue;
+            line = line.replaceFirst("^[0-9A-F]+\\s*:\\s*", "");
+            line = line.replaceAll("UNABLE TO CONNECT", " ")
+                    .replaceAll("BUS INIT\\s*[:.]*\\s*(OK|ERROR)", " ")
+                    .replaceAll("SEARCHING\\.*", " ")
+                    .replaceAll("BUFFER FULL", " ")
+                    .replaceAll("NO DATA", " ")
+                    .replaceAll("CAN ERROR", " ")
+                    .replaceAll("UNKNOWN COMMAND", " ")
+                    .replaceAll("STOPPED", " ")
+                    .replaceAll("ERROR", " ")
+                    .replace("?", " ");
+            hex.append(line.replaceAll("[^0-9A-F]", ""));
+        }
+        return hex.toString();
     }
 
     /** OK real do adaptador; BUS INIT nao conta. */
@@ -203,18 +243,16 @@ public final class ElmTransport {
     /** NO DATA isolado: repetir o pedido antes de reinicializar. */
     public static boolean isIsolatedNoData(String response) {
         String r = upper(response);
+        String hex = extractCleanHex(r);
         return r.contains("NO DATA")
-                && !r.replaceAll("[^0-9A-F]", "").contains("50C0")
-                && !r.replaceAll("[^0-9A-F]", "").contains("6180");
+                && !hex.contains("50C0") && !hex.contains("6180");
     }
 
     /** Sessao aberta somente com 50C0 do 10C0 E 6180 do 2180. */
     public static boolean isSessionOpen(String sessionResponse,
                                         String identResponse) {
-        String session = upper(sessionResponse)
-                .replaceAll("[^0-9A-F]", "");
-        String ident = upper(identResponse)
-                .replaceAll("[^0-9A-F]", "");
+        String session = extractCleanHex(sessionResponse);
+        String ident = extractCleanHex(identResponse);
         return session.contains("50C0") && ident.contains("6180");
     }
 
@@ -245,6 +283,37 @@ public final class ElmTransport {
         String r = upper(request).trim();
         if (kwpTransport && r.matches("01[0-9A-F]{2}")) return r + "1";
         return r;
+    }
+
+    /**
+     * Leitura ao vivo em 3 tiers para nao congestionar a K-line
+     * (10400 bps) lendo os 21 PIDs em todo ciclo. Rapido todo
+     * ciclo: rotacao, sondas lambda (antes/depois), MAP, borboleta
+     * e velocidade. Medio a cada 3 ciclos: ajustes de combustivel,
+     * avanco, carga, pedais e borboleta relativa/comandada. Lento
+     * a cada 10 ciclos: temperaturas, tensao, nivel, tempos e
+     * pressao barometrica. Ciclo 0 le todos, para a tela nascer
+     * completa; nos demais, o ultimo valor de cada sensor fica.
+     */
+    public static final int[] TIER1_FAST_PIDS = {
+            0x0C, 0x14, 0x15, 0x0B, 0x11, 0x0D};
+    public static final int[] TIER2_MEDIUM_PIDS = {
+            0x06, 0x07, 0x0E, 0x04, 0x49, 0x4A, 0x45, 0x4C};
+    public static final int[] TIER3_SLOW_PIDS = {
+            0x05, 0x0F, 0x42, 0x2F, 0x1F, 0x21, 0x33};
+
+    public static int livePidTier(int pid) {
+        for (int fast : TIER1_FAST_PIDS) if (fast == pid) return 1;
+        for (int slow : TIER3_SLOW_PIDS) if (slow == pid) return 3;
+        return 2;
+    }
+
+    public static boolean shouldReadLivePid(int pid, int cycle) {
+        if (cycle <= 0) return true;
+        int tier = livePidTier(pid);
+        if (tier == 1) return true;
+        if (tier == 2) return cycle % 3 == 0;
+        return cycle % 10 == 0;
     }
 
     /** Cabecalho ISO 9141-2 OBD2: 68 <alvo> F1 (ex.: 686AF1). */
@@ -329,7 +398,7 @@ public final class ElmTransport {
     public static boolean isUsableResponse(String response,
                                            String expectedPrefix) {
         if (response == null) return false;
-        String hex = upper(response).replaceAll("[^0-9A-F]", "");
+        String hex = extractCleanHex(response);
         if (hex.contains(upper(expectedPrefix))) return true;
         return !isNoData(response) && !isAdapterRefusal(response)
                 && hex.contains(upper(expectedPrefix));
@@ -363,7 +432,7 @@ public final class ElmTransport {
     /** O adaptador respondeu, mas nenhum modulo respondeu no barramento. */
     public static boolean isNoData(String response) {
         String r = upper(response);
-        String hex = r.replaceAll("[^0-9A-F]", "");
+        String hex = extractCleanHex(r);
         if (hex.matches(".*41[0-9A-F]{2}[0-9A-F]{2,}.*")
                 || hex.contains("6180")) {
             return false;
@@ -377,7 +446,7 @@ public final class ElmTransport {
 
     public static boolean isNegativeResponse(String response,
                                              String serviceHex) {
-        String hex = upper(response).replaceAll("[^0-9A-F]", "");
+        String hex = extractCleanHex(response);
         return hex.contains("7F" + upper(serviceHex));
     }
 

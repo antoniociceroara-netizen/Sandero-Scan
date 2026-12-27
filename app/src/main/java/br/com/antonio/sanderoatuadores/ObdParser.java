@@ -9,14 +9,7 @@ public final class ObdParser {
     private ObdParser() {}
 
     public static String cleanHex(String response) {
-        if (response == null) return "";
-        String upper = response.toUpperCase(Locale.US);
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < upper.length(); i++) {
-            char c = upper.charAt(i);
-            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) out.append(c);
-        }
-        return out.toString();
+        return ElmTransport.extractCleanHex(response);
     }
 
     private static int expectedPidBytes(int pid) {

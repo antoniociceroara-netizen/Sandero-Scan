@@ -1099,7 +1099,7 @@ public final class ObdParserTest {
         check(UchCatalog.parseIdentification(uchKwp) != null
                 && UchCatalog.parseIdentification(uchKwp).matches(),
                 "UCH 6180 KWP cabecalho/length/checksum");
-        check(elmClient.contains("drainPendingAdapterResponses(")
+        check(elmClient.contains("resyncAdapter(")
                 && elmClient.contains("adapterCommand(\"ATPC\", false)")
                 && elmClient.contains("rawCommand(\"ATWS\", 5000)")
                 && elmClient.contains("adapterFormatting(false)")
@@ -1118,7 +1118,7 @@ public final class ObdParserTest {
 
         // Auditoria 3.1.22 A/B/C/D/E.
         check(elmClient.contains("20000L")
-                && elmClient.contains("diagnosticAdapterCommand(cmd, false, label, attempts,")
+                && elmClient.contains("sendAtAdaptive(cmd, false, label, attempts,")
                 && elmClient.contains("so lembra apos compacta E espacada")
                 && mainActivity.contains("tentativa manual libera nova leitura V42"),
                 "auditoria timeout espacada recusado manual");
@@ -1781,6 +1781,89 @@ public final class ObdParserTest {
         } catch (java.io.IOException e) {
             check(false, "auditoria consolidada fonte: "
                     + e.getMessage());
+        }
+        // Guia de melhorias 3.1.25: sanitizacao central, tiers,
+        // handshake adaptativo, cache de cabecalho e keep-alive.
+        check("827AF16180".equals(ElmTransport.extractCleanHex(
+                        "SEARCHING...\rSTOPPED\r82 7A F1 61 80"))
+                && "61D0".equals(ElmTransport.extractCleanHex(
+                        "BUS INIT: OK | NO DATA | 61D0"))
+                && "6180".equals(ElmTransport.extractCleanHex(
+                        "0: 61 80\rERROR"))
+                && "410C0BB8".equals(ElmTransport.extractCleanHex(
+                        "ATSH827AF1\rSEARCHING... 41 0C 0B B8"))
+                && ElmTransport.extractCleanHex("?").isEmpty()
+                && ElmTransport.extractCleanHex(
+                        "UNABLE TO CONNECT\rBUFFER FULL").isEmpty(),
+                "extractCleanHex status fora, quadro preservado");
+        check("AT SH 82 7A F1".equals(
+                        ElmTransport.spacedAtVariant("ATSH827AF1"))
+                && "AT SH 82 26 F1".equals(
+                        ElmTransport.spacedAtVariant("ATSH8226F1"))
+                && "AT WM 81 7A F1 3E".equals(
+                        ElmTransport.spacedAtVariant("ATWM817AF13E"))
+                && "AT IB 10".equals(
+                        ElmTransport.spacedAtVariant("ATIB10"))
+                && "AT ST FF".equals(
+                        ElmTransport.spacedAtVariant("ATSTFF"))
+                && "AT SP 5".equals(
+                        ElmTransport.spacedAtVariant("ATSP5"))
+                && "AT IIA 7A".equals(
+                        ElmTransport.spacedAtVariant("ATIIA7A"))
+                && "AT H1".equals(
+                        ElmTransport.spacedAtVariant("ATH1")),
+                "spacedAtVariant comandos exatos do guia");
+        {
+            java.util.Set<Integer> tierPids = new java.util.HashSet<>();
+            for (int pid : ElmTransport.TIER1_FAST_PIDS) tierPids.add(pid);
+            for (int pid : ElmTransport.TIER2_MEDIUM_PIDS) tierPids.add(pid);
+            for (int pid : ElmTransport.TIER3_SLOW_PIDS) tierPids.add(pid);
+            boolean allCatalog = tierPids.size() == 21;
+            for (SensorCatalog.Sensor sensor : SensorCatalog.ALL) {
+                allCatalog = allCatalog && tierPids.contains(sensor.pid);
+            }
+            check(allCatalog
+                    && ElmTransport.shouldReadLivePid(0x05, 0)
+                    && ElmTransport.shouldReadLivePid(0x0C, 1)
+                    && ElmTransport.shouldReadLivePid(0x14, 1)
+                    && ElmTransport.shouldReadLivePid(0x15, 2)
+                    && !ElmTransport.shouldReadLivePid(0x06, 1)
+                    && ElmTransport.shouldReadLivePid(0x06, 3)
+                    && !ElmTransport.shouldReadLivePid(0x05, 3)
+                    && ElmTransport.shouldReadLivePid(0x05, 10)
+                    && ElmTransport.shouldReadLivePid(0x42, 10),
+                    "tiers 21 PIDs, RPM/sondas rapidos");
+        }
+        check(ObdParser.pidValue(
+                        "SEARCHING...\r84 F1 7A 41 0C 0B B8 FF", 0x0C)
+                        == 750.0
+                && UchCatalog.bytesAfter(
+                        "STOPPED\r61D0AABB", "61D0") != null,
+                "parser PID/UCH com status nao contamina");
+        try {
+            String elmSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/Elm327Client.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String mainSrc = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/MainActivity.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            check(elmSrc.contains("private String sendAtAdaptive(")
+                    && elmSrc.contains("private String resyncAdapter(")
+                    && !elmSrc.contains("out.write('\\r')")
+                    && elmSrc.contains("activeHeaderMode")
+                    && elmSrc.contains("ensureKwpKeepAlive")
+                    && elmSrc.contains("2500L")
+                    && elmSrc.contains("kwpSessionAddress")
+                    && mainSrc.contains("ElmTransport.shouldReadLivePid"),
+                    "guia handshake resync cache keepalive tiers fonte");
+        } catch (java.io.IOException e) {
+            check(false, "guia melhorias fonte: " + e.getMessage());
         }
         check(RenaultCanProfiles.count() == 54
                 && RenaultCanProfiles.startCommands().length == 2,
