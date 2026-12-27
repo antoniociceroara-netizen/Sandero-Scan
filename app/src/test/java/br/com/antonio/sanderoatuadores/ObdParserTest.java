@@ -1360,6 +1360,13 @@ public final class ObdParserTest {
                 && elmClient.contains(
                         "TerminalPolicy.requireAllowed(rawCmd)"),
                 "aba Terminal com enviar/copiar/limpar/log");
+        check(mainActivity.contains("terminalConnectionStatusView")
+                && mainActivity.contains("applyHeaderVisibility()")
+                && mainActivity.contains("currentModule == 4")
+                && !mainActivity.contains(
+                        "Somente leitura: AT e pedidos de leitura")
+                && !mainActivity.contains("Um comando por vez."),
+                "pagina Terminal inteira so status terminal log");
         check(mainActivity.contains("logBuffer.log(line)")
                 && mainActivity.contains("AsyncLogBuffer.FLUSH_INTERVAL_MS")
                 && mainActivity.contains("terminalLogView.append(drain.text)")

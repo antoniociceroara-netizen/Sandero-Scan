@@ -150,6 +150,9 @@ public final class MainActivity extends Activity {
     private EditText terminalInput;
     private TextView terminalLogView;
     private TextView terminalStatusView;
+    private TextView terminalConnectionStatusView;
+    private int currentModule;
+    private int currentSection;
     private ScrollView terminalScroll;
     // Leitura do log: ao tocar, a exibicao congela (novas linhas
     // ficam pendentes) e so retoma quando o senhor volta ao fim.
@@ -2846,7 +2849,22 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancelar", null).show();
     }
 
+    /**
+     * Pagina do Terminal inteira: sem titulo, perfil, aviso nem
+     * cartao de conexao; so status de conexao, terminal e log
+     * (alem das abas de navegacao). Atuadores mantem o compacto.
+     */
+    private void applyHeaderVisibility() {
+        boolean hide = currentModule == 4
+                || (currentModule == 0 && currentSection == 1);
+        for (View view : compactHiddenViews) {
+            view.setVisibility(hide ? View.GONE : View.VISIBLE);
+        }
+    }
+
     private void showModule(int module) {
+        currentModule = module;
+        applyHeaderVisibility();
         if (motorSection != null) {
             motorSection.setVisibility(module == 0
                     ? View.VISIBLE : View.GONE);
@@ -2877,6 +2895,8 @@ public final class MainActivity extends Activity {
 
     /** 0 = Dados ao vivo (com gráfico), 1 = Atuadores. */
     private void showSection(int section) {
+        currentSection = section;
+        applyHeaderVisibility();
         if (sensorsSection != null) {
             sensorsSection.setVisibility(
                     section == 0 ? View.VISIBLE : View.GONE);
@@ -2886,9 +2906,6 @@ public final class MainActivity extends Activity {
                     section == 1 ? View.VISIBLE : View.GONE);
         }
         boolean compact = section == 1;
-        for (View view : compactHiddenViews) {
-            view.setVisibility(compact ? View.GONE : View.VISIBLE);
-        }
         if (modelFrame != null) {
             modelFrame.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4240,12 +4257,11 @@ public final class MainActivity extends Activity {
     private LinearLayout buildTerminalSection() {
         LinearLayout section = column();
         LinearLayout card = card();
-        card.addView(text("Terminal", 22, TEXT, true));
-        card.addView(body("Somente leitura: AT e pedidos de leitura "
-                + "(01/02/03/07/09, 21xx, 22xxxx, 3E, 10C0/1081). "
-                + "Escrita, atuador e apagar falhas são bloqueados."));
-        card.addView(body("Ex.: ATI, ATRV, ATSP5, ATSH8226F1, ATFI, "
-                + "2180. Um comando por vez."));
+        terminalConnectionStatusView = text(
+                statusView == null ? "Desconectado"
+                        : String.valueOf(statusView.getText()),
+                18, TEXT, true);
+        card.addView(terminalConnectionStatusView);
         terminalInput = new EditText(this);
         terminalInput.setHint("Comando (ex.: 2180)");
         terminalInput.setSingleLine(true);
@@ -4323,7 +4339,7 @@ public final class MainActivity extends Activity {
                 });
         terminalScroll.addView(terminalLogView);
         terminalScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(620)));
         card.addView(terminalScroll);
         section.addView(card);
         return section;
@@ -4694,14 +4710,21 @@ public final class MainActivity extends Activity {
 
     private void setStatus(String value) {
         ui.post(() -> {
-            if (statusView == null) return;
-            statusView.setText(value);
-            if ("Conectado".equals(value)) statusView.setTextColor(GREEN);
-            else if ("Conectando".equals(value)) statusView.setTextColor(AMBER);
+            int color;
+            if ("Conectado".equals(value)) color = GREEN;
+            else if ("Conectando".equals(value)) color = AMBER;
             else if (value.startsWith("Falha")
                     || value.startsWith("Sem resposta")) {
-                statusView.setTextColor(RED);
-            } else statusView.setTextColor(TEXT);
+                color = RED;
+            } else color = TEXT;
+            if (statusView != null) {
+                statusView.setText(value);
+                statusView.setTextColor(color);
+            }
+            if (terminalConnectionStatusView != null) {
+                terminalConnectionStatusView.setText(value);
+                terminalConnectionStatusView.setTextColor(color);
+            }
         });
     }
 
