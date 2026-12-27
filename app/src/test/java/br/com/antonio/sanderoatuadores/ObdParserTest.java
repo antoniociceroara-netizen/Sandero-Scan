@@ -1354,7 +1354,9 @@ public final class ObdParserTest {
         check(elmClient.contains("attemptDone")
                 && elmClient.contains("canal 1 alternativo")
                 && elmClient.contains("createInsecureRfcommSocket")
-                && elmClient.contains("sleepChecked(1500)")
+                && elmClient.contains("sleepChecked(2000)")
+                && elmClient.indexOf("\"alternativo\"")
+                        < elmClient.indexOf("\"normal\"")
                 && !elmClient.contains("if (!connected && socket == candidate)"),
                 "SPP vigia por tentativa e fallback canal 1");
 

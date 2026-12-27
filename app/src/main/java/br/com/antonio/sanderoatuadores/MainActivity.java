@@ -4165,6 +4165,11 @@ public final class MainActivity extends Activity {
                         adapter.cancelDiscovery();
                     } catch (RuntimeException ignored) {}
                 }
+                try {
+                    appendLog("Adaptador: " + safeName(device)
+                            + " • vinculo " + device.getBondState()
+                            + " • tipo " + device.getType());
+                } catch (RuntimeException ignored) {}
                 elm.connect(device);
                 Elm327Client.InitResult init = elm.initialize();
                 connectorVoltage = firstLine(init.voltage);
