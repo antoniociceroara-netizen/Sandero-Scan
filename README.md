@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.26** (`versionCode` 88). Nome visível:
+Versão atual: **3.1.27** (`versionCode` 89). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.26.apk`.
+`sandero-scan-3.1.27.apk`.
 
 ## Recursos
 
@@ -49,6 +49,26 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.27
+
+- `versionCode`: 89
+- `versionName`: 3.1.27
+- Gargalo de logs corrigido sem layout: `AsyncLogBuffer` com fila
+  assíncrona, ring buffer de 400 linhas e atualização da aba
+  Terminal agrupada a cada 300 ms somente quando visível, usando
+  `append()` do acréscimo em vez de redesenhar o texto inteiro a
+  cada linha. CSV de sensores gerado fora da thread da interface
+  a partir de cópia das amostras. Não aplicado: gravar log em
+  arquivo continuamente (o aplicativo não tinha esse arquivo e o
+  histórico completo em disco mudaria armazenamento/privacidade);
+  copiar/compartilhar usa o mesmo ring buffer exibido.
+  Auditoria da falha SPP na 3.1.26: o código de conexão era
+  idêntico desde a 3.1.20; corrigidos o vigia de timeout
+  (marca por tentativa, sem fechar socket já conectado) e as
+  tentativas 3–4, que agora vão direto ao canal RFCOMM 1 sem
+  SDP, com 1,5 s entre tentativas e tempo de cada uma no log.
+  Não comprovado no carro.
 
 ## Versão 3.1.26
 

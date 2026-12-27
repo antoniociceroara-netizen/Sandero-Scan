@@ -1305,6 +1305,31 @@ public final class ObdParserTest {
                 && "ATSH8226F1".equals(TerminalPolicy.check(
                         "at sh 82 26 f1").command),
                 "terminal timeout e normalizacao");
+        AsyncLogBuffer asyncLog = new AsyncLogBuffer();
+        asyncLog.log("linha 1");
+        asyncLog.log("linha 2\nlinha 3");
+        AsyncLogBuffer.Drain firstDrain = asyncLog.drain();
+        asyncLog.log("linha 4");
+        AsyncLogBuffer.Drain secondDrain = asyncLog.drain();
+        check(firstDrain.reset
+                && firstDrain.text.contains("linha 1")
+                && firstDrain.text.contains("linha 3")
+                && !secondDrain.reset
+                && "linha 4\n".equals(secondDrain.text),
+                "log assincrono drena em lote com append");
+        for (int i = 0; i < 500; i++) asyncLog.log("extra " + i);
+        AsyncLogBuffer.Drain trimmedDrain = asyncLog.drain();
+        check(trimmedDrain.reset
+                && asyncLog.lineCount()
+                        == AsyncLogBuffer.MAX_UI_LINES
+                && !trimmedDrain.text.contains("linha 1")
+                && trimmedDrain.text.contains("extra 499")
+                && AsyncLogBuffer.FLUSH_INTERVAL_MS == 300L,
+                "log assincrono ring buffer 400 linhas");
+        asyncLog.clear();
+        check(asyncLog.lineCount() == 0
+                && asyncLog.snapshot().isEmpty(),
+                "log assincrono limpar");
         check(mainActivity.contains("\"Terminal\"")
                 && mainActivity.contains("showModule(4)")
                 && mainActivity.contains("\"Terminal / log\"")
@@ -1321,6 +1346,17 @@ public final class ObdParserTest {
                 && elmClient.contains(
                         "TerminalPolicy.requireAllowed(rawCmd)"),
                 "aba Terminal com enviar/copiar/limpar/log");
+        check(mainActivity.contains("logBuffer.log(line)")
+                && mainActivity.contains("AsyncLogBuffer.FLUSH_INTERVAL_MS")
+                && mainActivity.contains("terminalLogView.append(drain.text)")
+                && mainActivity.contains("DataSnapshot.csv(samplesCopy, v42Copy)"),
+                "log com throttle e CSV fora da UI");
+        check(elmClient.contains("attemptDone")
+                && elmClient.contains("canal 1 alternativo")
+                && elmClient.contains("createInsecureRfcommSocket")
+                && elmClient.contains("sleepChecked(1500)")
+                && !elmClient.contains("if (!connected && socket == candidate)"),
+                "SPP vigia por tentativa e fallback canal 1");
 
         String sanitized = ElmTransport.sanitizeLog(
                 "> 2180\n< 6180\nMAC AA:BB:CC:DD:EE:FF\n"

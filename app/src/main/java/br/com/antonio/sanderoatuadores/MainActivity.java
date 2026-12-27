@@ -73,7 +73,13 @@ public final class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final StringBuilder logBuffer = new StringBuilder();
+    private final AsyncLogBuffer logBuffer = new AsyncLogBuffer();
+    private boolean logRefreshScheduled;
+    private final Runnable logRefreshRunnable = () -> {
+        logRefreshScheduled = false;
+        refreshTerminalLog();
+    };
+    private boolean csvBusy;
     private final Map<Integer, Double> lastValues = new HashMap<>();
     private final Map<String, String> lastV42Values = new HashMap<>();
     private final List<DataSnapshot> sensorSamples = new ArrayList<>();
@@ -355,6 +361,7 @@ public final class MainActivity extends Activity {
         testingTest = null;
         ui.removeCallbacks(pulseRunnable);
         ui.removeCallbacks(modelReadyCheck);
+        ui.removeCallbacks(logRefreshRunnable);
         if (localModelView != null) {
             localModelView.stopLoading();
             localModelView.destroy();
@@ -627,6 +634,7 @@ public final class MainActivity extends Activity {
             public void onPageFinished(WebView webView, String url) {
                 modelReadyAttempts = 0;
                 ui.removeCallbacks(modelReadyCheck);
+        ui.removeCallbacks(logRefreshRunnable);
                 ui.postDelayed(modelReadyCheck, 300);
             }
 
@@ -726,6 +734,7 @@ public final class MainActivity extends Activity {
         localModelFailed = false;
         localModelRetries = 0;
         ui.removeCallbacks(modelReadyCheck);
+        ui.removeCallbacks(logRefreshRunnable);
         if (localModelView != null) {
             localModelView.animate().cancel();
             localModelView.setAlpha(1f);
@@ -745,6 +754,7 @@ public final class MainActivity extends Activity {
         if (localModelLoaded) return;
         localModelLoaded = false;
         ui.removeCallbacks(modelReadyCheck);
+        ui.removeCallbacks(logRefreshRunnable);
         if (car3d != null) car3d.setVisibility(View.GONE);
         if (modelPosterView != null) {
             modelPosterView.setVisibility(View.VISIBLE);
@@ -3773,27 +3783,37 @@ public final class MainActivity extends Activity {
     }
 
     private void shareSensorCsv() {
-        String csv;
-        int count;
+        if (csvBusy) return;
+        final List<DataSnapshot> samplesCopy;
+        final List<Map<String, String>> v42Copy;
         synchronized (sensorSamples) {
-            count = sensorSamples.size();
-            csv = DataSnapshot.csv(sensorSamples, sensorV42Samples);
+            if (sensorSamples.isEmpty()) {
+                toast("Sem amostras ainda.");
+                return;
+            }
+            samplesCopy = new ArrayList<>(sensorSamples);
+            v42Copy = new ArrayList<>(sensorV42Samples);
         }
-        if (count == 0) {
-            toast("Sem amostras ainda.");
-            return;
-        }
-        Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_SUBJECT,
-                "Sensores Sandero Scan CSV");
-        intent.putExtra(Intent.EXTRA_TEXT, csv);
-        try {
-            startActivity(Intent.createChooser(intent,
-                    "Compartilhar CSV sensores"));
-        } catch (RuntimeException e) {
-            toast("Sem aplicativo para compartilhar");
-        }
+        // Gerar o CSV fora da thread da interface: com milhares de
+        // amostras isso travava a tela e a leitura ao vivo.
+        csvBusy = true;
+        io.execute(() -> {
+            String csv = DataSnapshot.csv(samplesCopy, v42Copy);
+            ui.post(() -> {
+                csvBusy = false;
+                Intent intent = new Intent(Intent.ACTION_SEND);
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_SUBJECT,
+                        "Sensores Sandero Scan CSV");
+                intent.putExtra(Intent.EXTRA_TEXT, csv);
+                try {
+                    startActivity(Intent.createChooser(intent,
+                            "Compartilhar CSV sensores"));
+                } catch (RuntimeException e) {
+                    toast("Sem aplicativo para compartilhar");
+                }
+            });
+        });
     }
 
     private void clearSensorSamples() {
@@ -4351,13 +4371,19 @@ public final class MainActivity extends Activity {
 
     private void refreshTerminalLog() {
         if (terminalLogView == null) return;
-        String logText;
-        synchronized (logBuffer) {
-            logText = logBuffer.toString();
+        AsyncLogBuffer.Drain drain = logBuffer.drain();
+        if (drain.reset) {
+            terminalLogView.setText(drain.text.trim().isEmpty()
+                    ? "Sem registros." : drain.text);
+        } else if (!drain.text.isEmpty()) {
+            if ("Sem registros.".contentEquals(
+                    terminalLogView.getText())) {
+                terminalLogView.setText(drain.text);
+            } else {
+                terminalLogView.append(drain.text);
+            }
         }
-        terminalLogView.setText(logText.trim().isEmpty()
-                ? "Sem registros." : logText);
-        if (terminalScroll != null) {
+        if (terminalScroll != null && !drain.text.isEmpty()) {
             terminalScroll.post(() -> terminalScroll.fullScroll(
                     View.FOCUS_DOWN));
         }
@@ -4378,9 +4404,9 @@ public final class MainActivity extends Activity {
     }
 
     private void clearTerminalLog() {
-        synchronized (logBuffer) {
-            logBuffer.setLength(0);
-        }
+        ui.removeCallbacks(logRefreshRunnable);
+        logRefreshScheduled = false;
+        logBuffer.clear();
         refreshTerminalLog();
         setTerminalStatus("Log limpo");
     }
@@ -4425,9 +4451,7 @@ public final class MainActivity extends Activity {
             out.append(diagnostic.trim()).append("\n\n");
         }
         out.append("Registro\n");
-        synchronized (logBuffer) {
-            out.append(logBuffer.toString());
-        }
+        out.append(logBuffer.snapshot());
         return ElmTransport.sanitizeLog(out.toString());
     }
 
@@ -4572,15 +4596,16 @@ public final class MainActivity extends Activity {
     }
 
     private void appendLog(String line) {
-        synchronized (logBuffer) {
-            logBuffer.append(line).append("\n");
-            if (logBuffer.length() > 30000) {
-                logBuffer.delete(0, logBuffer.length() - 30000);
-            }
-        }
+        // Apenas enfileira: nao redesenha a tela nem segura o loop
+        // de comunicacao. A aba Terminal drena em lote a cada
+        // FLUSH_INTERVAL_MS, e so quando esta visivel.
+        logBuffer.log(line);
         if (terminalSection != null
-                && terminalSection.getVisibility() == View.VISIBLE) {
-            ui.post(this::refreshTerminalLog);
+                && terminalSection.getVisibility() == View.VISIBLE
+                && !logRefreshScheduled) {
+            logRefreshScheduled = true;
+            ui.postDelayed(logRefreshRunnable,
+                    AsyncLogBuffer.FLUSH_INTERVAL_MS);
         }
     }
 

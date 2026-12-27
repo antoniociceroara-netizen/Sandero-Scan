@@ -182,41 +182,82 @@ public final class Elm327Client {
         closeQuietly();
         final int session = closeCount;
         IOException last = null;
-        boolean[] insecureByAttempt = {false, true, false, true};
-        for (int attempt = 0; attempt < insecureByAttempt.length;
-                attempt++) {
+        // Auditoria 3.1.27 (falha SPP na 3.1.26): o codigo de
+        // conexao era identico desde a 3.1.20, mas as 4 tentativas
+        // dependiam so do SDP do UUID SPP. Clone com SDP velho/
+        // ocupado falha rapido com "read failed, socket closed"
+        // nas 4. As duas ultimas tentativas vao direto ao canal
+        // RFCOMM 1 (sem SDP), como fazem os aplicativos que
+        // conectam nesses clones. Cada tentativa registra o
+        // tempo decorrido para separar falha rapida de timeout.
+        String[] modes = {"normal", "alternativo",
+                "canal 1 alternativo", "canal 1 normal"};
+        for (int attempt = 0; attempt < modes.length; attempt++) {
             if (closeCount != session) {
                 throw last != null ? last
                         : new IOException("Conexao cancelada.");
             }
-            boolean insecure = insecureByAttempt[attempt];
+            long startedMs = System.currentTimeMillis();
             try {
-                logger.log("Conectando SPP "
-                        + (insecure ? "alternativo" : "normal")
+                logger.log("Conectando SPP " + modes[attempt]
                         + " (tentativa " + (attempt + 1) + "/"
-                        + insecureByAttempt.length + ").");
-                openSocket(insecure
-                        ? device.createInsecureRfcommSocketToServiceRecord(
-                                SPP_UUID)
-                        : device.createRfcommSocketToServiceRecord(
-                                SPP_UUID));
-                if (attempt > 0) {
-                    logger.log("Conectado na tentativa "
-                            + (attempt + 1) + ".");
-                }
+                        + modes.length + ").");
+                openSocket(createSocket(device, attempt));
+                logger.log("Conectado SPP " + modes[attempt]
+                        + " em " + (System.currentTimeMillis()
+                                - startedMs) + " ms.");
                 return;
             } catch (IOException e) {
                 last = e;
                 if (closeCount != session) throw e;
-                logger.log("SPP " + (insecure ? "alternativo" : "normal")
-                        + " falhou: " + e.getMessage());
-                if (attempt + 1 < insecureByAttempt.length) {
-                    sleepChecked(attempt == 1 ? 1200 : 600);
+                logger.log("SPP " + modes[attempt] + " falhou em "
+                        + (System.currentTimeMillis() - startedMs)
+                        + " ms: " + e.getMessage());
+                if (attempt + 1 < modes.length) {
+                    // Clone precisa assentar entre tentativas;
+                    // 600 ms reaproveitava o SDP/socket morrendo.
+                    sleepChecked(1500);
                 }
             }
         }
         throw last != null ? last
                 : new IOException("Falha de conexao Bluetooth.");
+    }
+
+    private BluetoothSocket createSocket(BluetoothDevice device,
+                                         int attempt)
+            throws IOException {
+        switch (attempt) {
+            case 0:
+                return device.createRfcommSocketToServiceRecord(
+                        SPP_UUID);
+            case 1:
+                return device.createInsecureRfcommSocketToServiceRecord(
+                        SPP_UUID);
+            default:
+                // Canal RFCOMM 1 direto, sem consulta SDP: o
+                // metodo publico nao expoe canal, entao reflexao
+                // no metodo oculto; se o Android recusar, cai
+                // para o UUID correspondente.
+                boolean insecure = attempt == 2;
+                try {
+                    java.lang.reflect.Method m = device.getClass()
+                            .getMethod(insecure
+                                    ? "createInsecureRfcommSocket"
+                                    : "createRfcommSocket",
+                                    int.class);
+                    return (BluetoothSocket) m.invoke(device, 1);
+                } catch (Exception e) {
+                    logger.log("Canal 1 indisponivel ("
+                            + e.getClass().getSimpleName()
+                            + "); usando UUID SPP.");
+                    return insecure
+                            ? device.createInsecureRfcommSocketToServiceRecord(
+                                    SPP_UUID)
+                            : device.createRfcommSocketToServiceRecord(
+                                    SPP_UUID);
+                }
+        }
     }
 
     private void openSocket(final BluetoothSocket candidate)
@@ -225,11 +266,21 @@ public final class Elm327Client {
         // BluetoothSocket.connect() pode travar sem timeout proprio.
         // O vigia fecha o socket se a conexao nao concluir, o que faz
         // connect() falhar em vez de deixar o aplicativo pendurado.
+        // Auditoria 3.1.27: o vigia consultava a flag global
+        // "connected"; se connect() retornasse perto do limite e
+        // a flag ainda nao tivesse virado, ele fechava um socket
+        // ja conectado ("socket closed" cedo). Agora cada
+        // tentativa tem sua propria marca, virada assim que
+        // connect() retorna, antes de abrir os fluxos.
+        final java.util.concurrent.atomic.AtomicBoolean attemptDone =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         Thread watchdog = new Thread(() -> {
             try { Thread.sleep(CONNECT_TIMEOUT_MS); }
             catch (InterruptedException e) { return; }
-            if (!connected && socket == candidate) {
-                logger.log("Tempo esgotado conectando; fechando socket.");
+            if (!attemptDone.get() && socket == candidate) {
+                logger.log("Tempo esgotado conectando ("
+                        + CONNECT_TIMEOUT_MS
+                        + " ms); fechando socket.");
                 try { candidate.close(); } catch (Exception ignored) {}
             }
         }, "elm-connect-watchdog");
@@ -237,6 +288,7 @@ public final class Elm327Client {
         watchdog.start();
         try {
             candidate.connect();
+            attemptDone.set(true);
             in = candidate.getInputStream();
             out = candidate.getOutputStream();
             connected = true;
@@ -252,6 +304,7 @@ public final class Elm327Client {
             fastObdPollingActive = false;
             singleFrameSuffixUnsupported = false;
         } catch (IOException | RuntimeException e) {
+            attemptDone.set(true);
             connected = false;
             try { candidate.close(); } catch (Exception ignored) {}
             if (socket == candidate) {
