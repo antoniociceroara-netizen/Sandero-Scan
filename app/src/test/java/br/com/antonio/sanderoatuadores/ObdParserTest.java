@@ -835,11 +835,9 @@ public final class ObdParserTest {
                 && V42SensorCatalog.ALL.length == 56
                 && mainActivity.contains("buildSensorsSection()")
                 && mainActivity.contains("refreshSensorSelection()")
-                && mainActivity.contains("\"Parar leitura\"")
-                && mainActivity.contains("\"Retomar leitura\"")
-                && !mainActivity.contains("primaryButton(\"Atualizar\"")
-                && mainActivity.contains("liveWanted = true;")
-                && mainActivity.contains("Lendo continuamente"),
+                && mainActivity.contains("\"Leitura contínua\"")
+                && mainActivity.contains("primaryButton(\"Atualizar\"")
+                && mainActivity.contains("liveWanted = true;"),
                 "sensores OBD2/V42 completos");
         // Auditoria de clicaveis: nenhum cartao/botao morto.
         check(DdtDefinition.RealTest.values().length == 13,
@@ -868,7 +866,7 @@ public final class ObdParserTest {
                 && !mainActivity.contains(
                         "ghostButton(\"Gráficos\"")
                 && mainActivity.contains(
-                        "Dados ao vivo • leitura contínua automática")
+                        "Dados ao vivo • gráfico em todos os sensores")
                 && mainActivity.contains("chooseChartSensor()")
                 && mainActivity.contains("syncChartSelectionToCard()")
                 && mainActivity.contains("refreshChart()")
