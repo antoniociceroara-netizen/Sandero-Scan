@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="br.com.antonio.sanderoatuadores"
-    android:versionCode="95"
-    android:versionName="3.1.33">
+    android:versionCode="96"
+    android:versionName="3.1.34">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -29,6 +29,12 @@
     <!-- Android 12+: conectar a dispositivo ja pareado. Nao faz descoberta. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- Manter o socket SPP ao sair da tela, com notificacao visivel. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -49,5 +55,10 @@
         <receiver
             android:name=".UpdateInstallReceiver"
             android:exported="false" />
+        <service
+            android:name=".BackgroundConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:stopWithTask="false" />
     </application>
 </manifest>

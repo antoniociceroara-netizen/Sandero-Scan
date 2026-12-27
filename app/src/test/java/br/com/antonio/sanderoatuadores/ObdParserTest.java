@@ -1367,6 +1367,43 @@ public final class ObdParserTest {
                         "Somente leitura: AT e pedidos de leitura")
                 && !mainActivity.contains("Um comando por vez."),
                 "pagina Terminal inteira so status terminal log");
+        String backgroundService;
+        String manifest;
+        try {
+            backgroundService = new String(
+                    java.nio.file.Files.readAllBytes(
+                            java.nio.file.Paths.get(
+                                    "app/src/main/java/br/com/antonio/"
+                                            + "sanderoatuadores/"
+                                            + "BackgroundConnectionService.java")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            manifest = new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get(
+                            "app/src/main/AndroidManifest.xml")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new AssertionError("FALHOU: ler servico/manifest", e);
+        }
+        check(mainActivity.contains(
+                        "BackgroundConnectionService.elm(this::appendLog)")
+                && mainActivity.contains(
+                        "BackgroundConnectionService.start(this)")
+                && mainActivity.contains(
+                        "Conexão mantida em segundo plano")
+                && !mainActivity.contains("io.shutdownNow()")
+                && backgroundService.contains("startForeground(")
+                && backgroundService.contains(
+                        "FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE")
+                && backgroundService.contains("ACTION_DISCONNECT")
+                && manifest.contains(
+                        "FOREGROUND_SERVICE_CONNECTED_DEVICE")
+                && manifest.contains("POST_NOTIFICATIONS")
+                && manifest.contains("android:stopWithTask=\"false\""),
+                "conexao mantida em segundo plano com notificacao");
+        check(mainActivity.contains("terminalSendButton.setEnabled(enabled);")
+                && mainActivity.contains("Pausando leitura e enviando ")
+                && mainActivity.contains("if (pauseLive) elm.restoreSafeTiming();"),
+                "terminal envia pausando leitura continua");
         check(mainActivity.contains("terminalLogHeightDp()")
                 && mainActivity.contains("screenDp - 455")
                 && !mainActivity.contains("dp(620)"),

@@ -58,6 +58,7 @@ import java.util.concurrent.Executors;
 /** Conexão, modelo 3D, testes de atuadores e sensores. */
 public final class MainActivity extends Activity {
     private static final int REQ_BT_CONNECT = 41;
+    private static final int REQ_NOTIFICATIONS = 42;
     private static final String LOCAL_MODEL_URL =
             "https://sandero.local/model3d/index.html";
 
@@ -72,8 +73,11 @@ public final class MainActivity extends Activity {
     private static final int RED = ActuatorVisualView.RED;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final AsyncLogBuffer logBuffer = new AsyncLogBuffer();
+    // Fila, log e socket sobrevivem a tela: sair do aplicativo
+    // nao desconecta o adaptador.
+    private final ExecutorService io = BackgroundConnectionService.io();
+    private final AsyncLogBuffer logBuffer =
+            BackgroundConnectionService.logBuffer();
     private boolean logRefreshScheduled;
     private final Runnable logRefreshRunnable = () -> {
         logRefreshScheduled = false;
@@ -309,7 +313,8 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        elm = new Elm327Client(this::appendLog);
+        elm = BackgroundConnectionService.elm(this::appendLog);
+        liveWanted = BackgroundConnectionService.liveWanted();
         updater = new AppUpdater(this);
         try {
             embeddedDefinitions = EmbeddedDefinitions.load(
@@ -319,6 +324,12 @@ public final class MainActivity extends Activity {
             embeddedDefinitionsError = String.valueOf(e.getMessage());
         }
         setContentView(buildHome());
+        if (elm.isConnected()) {
+            setStatus("Conectado");
+            if (flowView != null) {
+                flowView.setText("Conexão mantida em segundo plano");
+            }
+        }
         updateActuatorAvailability();
         refreshSelectedDevice();
         appendLog("Aplicativo iniciado.");
@@ -332,12 +343,28 @@ public final class MainActivity extends Activity {
         }
         appendLog("Atuadores nao comprovados no carro ate "
                 + "identificacao 6180 compativel do modulo.");
+        if (elm.isConnected()) {
+            appendLog("Conexão mantida em segundo plano.");
+        }
         if (updater.autoCheckDue()) checkForUpdate(false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (elm != null) {
+            elm.setLogger(this::appendLog);
+            String shown = statusView == null ? ""
+                    : String.valueOf(statusView.getText());
+            if (elm.isConnected() && "Desconectado".equals(shown)) {
+                setStatus("Conectado");
+            } else if (!elm.isConnected() && !busy
+                    && "Conectado".equals(shown)) {
+                liveWanted = false;
+                BackgroundConnectionService.setLiveWanted(false);
+                setStatus("Desconectado");
+            }
+        }
         if (localModelView != null) localModelView.onResume();
         if (reopenChooserOnResume) {
             reopenChooserOnResume = false;
@@ -356,17 +383,22 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         if (localModelView != null) localModelView.onPause();
+        BackgroundConnectionService.setLiveWanted(liveWanted);
         if (liveRunning) {
             liveRunning = false;
             io.execute(() -> elm.restoreSafeTiming());
             updateLiveButton();
+        }
+        if (elm != null && elm.isConnected()) {
+            appendLog("Conexão mantida em segundo plano.");
         }
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
-        liveWanted = false;
+        // Fechar a tela nao fecha o socket nem a fila compartilhada.
+        BackgroundConnectionService.setLiveWanted(liveWanted);
         liveRunning = false;
         testingTest = null;
         ui.removeCallbacks(pulseRunnable);
@@ -377,8 +409,6 @@ public final class MainActivity extends Activity {
             localModelView.destroy();
             localModelView = null;
         }
-        elm.closeQuietly();
-        io.shutdownNow();
         super.onDestroy();
     }
 
@@ -3908,7 +3938,9 @@ public final class MainActivity extends Activity {
         if (chooseButton != null) chooseButton.setEnabled(enabled);
         if (disconnectButton != null) disconnectButton.setEnabled(enabled);
         if (terminalSendButton != null) {
-            terminalSendButton.setEnabled(enabled && !liveRunning);
+            // Terminal envia mesmo com leitura continua: o envio
+            // pausa a leitura e entra na fila apos o ciclo atual.
+            terminalSendButton.setEnabled(enabled);
         }
         if (liveButton != null) liveButton.setEnabled(enabled);
         if (faultsButton != null) {
@@ -3921,6 +3953,17 @@ public final class MainActivity extends Activity {
     }
 
     // ================= Bluetooth =================
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(
+                        "android.permission.POST_NOTIFICATIONS")
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                    "android.permission.POST_NOTIFICATIONS"},
+                    REQ_NOTIFICATIONS);
+        }
+    }
 
     private boolean hasBtPermission() {
         if (Build.VERSION.SDK_INT < 31) return true;
@@ -4133,6 +4176,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connect() {
+        requestNotificationPermission();
         if (busy || liveRunning) {
             toast("Aguardando operação");
             return;
@@ -4201,6 +4245,8 @@ public final class MainActivity extends Activity {
                     supportedPids = ObdParser.supportedPids(init.supported, 0);
                 }
                 liveWanted = true;
+                BackgroundConnectionService.setLiveWanted(true);
+                BackgroundConnectionService.start(this);
                 setStatus(carResponded ? "Conectado" : "Sem resposta da central");
                 ui.post(() -> {
                     if (flowView != null) {
@@ -4220,6 +4266,9 @@ public final class MainActivity extends Activity {
             } catch (Exception e) {
                 setStatus("Falha de conexão");
                 appendLog("Erro de conexão: " + e.getMessage());
+                liveWanted = false;
+                BackgroundConnectionService.setLiveWanted(false);
+                BackgroundConnectionService.stop(this);
                 elm.closeQuietly();
                 ui.post(() -> showMessage("Falha de conexão",
                         String.valueOf(e.getMessage())));
@@ -4233,6 +4282,8 @@ public final class MainActivity extends Activity {
     private void disconnect() {
         boolean wasConnected = elm.isConnected() || liveRunning;
         liveWanted = false;
+        BackgroundConnectionService.setLiveWanted(false);
+        BackgroundConnectionService.stop(this);
         liveRunning = false;
         motorIdentified = false;
         uchRead = false;
@@ -4359,7 +4410,7 @@ public final class MainActivity extends Activity {
     }
 
     private void sendTerminalCommand() {
-        if (busy || liveRunning) {
+        if (busy) {
             toast("Aguardando operação");
             return;
         }
@@ -4385,12 +4436,25 @@ public final class MainActivity extends Activity {
             toast("Conectar adaptador");
             return;
         }
+        boolean pauseLive = liveRunning;
+        if (pauseLive) {
+            // A leitura continua automatica ocupava o adaptador e
+            // desabilitava/bloqueava o Enviar. Pausa agora; a fila
+            // unica do io executa o terminal apos o ciclo atual.
+            liveWanted = false;
+            liveRunning = false;
+            updateLiveButton();
+            refreshChart();
+        }
         busy = true;
         updateBusyUi();
-        setTerminalStatus("Enviando " + cmd);
+        setTerminalStatus(pauseLive
+                ? "Pausando leitura e enviando " + cmd
+                : "Enviando " + cmd);
         if (terminalInput != null) terminalInput.setText("");
         io.execute(() -> {
             try {
+                if (pauseLive) elm.restoreSafeTiming();
                 String response = elm.terminalCommand(cmd);
                 motorIdentified = false;
                 uchRead = false;
@@ -4551,7 +4615,7 @@ public final class MainActivity extends Activity {
     }
 
     private void runConnectionDiagnostic() {
-        if (busy || liveRunning) {
+        if (busy) {
             toast("Aguardando operação");
             return;
         }
@@ -4562,11 +4626,19 @@ public final class MainActivity extends Activity {
             toast("Conectar adaptador");
             return;
         }
+        boolean pauseLive = liveRunning;
+        if (pauseLive) {
+            liveWanted = false;
+            liveRunning = false;
+            updateLiveButton();
+            refreshChart();
+        }
         busy = true;
         updateBusyUi();
         setTerminalStatus("Diagnóstico de conexão");
         io.execute(() -> {
             try {
+                if (pauseLive) elm.restoreSafeTiming();
                 String diagnostic = elm.connectionDiagnostic();
                 appendLog("Diagnóstico de conexão\n" + diagnostic);
                 ui.post(() -> setTerminalStatus(

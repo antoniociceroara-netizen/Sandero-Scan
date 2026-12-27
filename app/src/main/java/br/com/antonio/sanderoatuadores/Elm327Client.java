@@ -34,7 +34,7 @@ public final class Elm327Client {
         T check(String response, String label) throws IOException;
     }
 
-    private final Logger logger;
+    private volatile Logger logger;
     private final Object commandLock = new Object();
     private volatile BluetoothSocket socket;
     private volatile InputStream in;
@@ -85,6 +85,10 @@ public final class Elm327Client {
                     + "Transporte OBD2: ainda não testado.";
 
     public Elm327Client(Logger logger) { this.logger = logger; }
+
+    public void setLogger(Logger logger) {
+        if (logger != null) this.logger = logger;
+    }
 
     public boolean isConnected() { return connected; }
 
