@@ -115,6 +115,52 @@ public final class DataSnapshot {
                 "%." + decimals(pid) + "f %s", value, unit(pid)).trim();
     }
 
+
+    /**
+     * Contexto dos ajustes de combustivel (0106/0107) para os
+     * cartoes existentes: RPM, tensao e temperatura do motor
+     * junto do ajuste, com aviso quando o motor nao esta quente
+     * (>= 80 C) ou fora da marcha lenta (600-950 rpm parado).
+     * Nessa condicao o ajuste nao e interpretavel.
+     */
+    public static String fuelTrimContext(Double rpm, Double voltage,
+                                         Double coolantC, Double speedKmh) {
+        StringBuilder out = new StringBuilder();
+        out.append("RPM ").append(rpm == null ? "sem dados"
+                : String.format(Locale.forLanguageTag("pt-BR"),
+                        "%.0f", rpm));
+        out.append(" • Tensão ").append(voltage == null ? "sem dados"
+                : String.format(Locale.forLanguageTag("pt-BR"),
+                        "%.2f V", voltage));
+        out.append(" • Temperatura ").append(coolantC == null
+                ? "sem dados"
+                : String.format(Locale.forLanguageTag("pt-BR"),
+                        "%.0f °C", coolantC));
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        if (coolantC == null || coolantC < 80.0) {
+            warnings.add("motor não quente");
+        }
+        boolean idle = rpm != null && rpm >= 600.0 && rpm <= 950.0
+                && (speedKmh == null || speedKmh <= 1.0);
+        if (!idle) warnings.add("fora da marcha lenta");
+        out.append("\n");
+        if (warnings.isEmpty()) {
+            out.append("Motor quente em marcha lenta");
+        } else {
+            out.append("⚠ ");
+            for (int i = 0; i < warnings.size(); i++) {
+                if (i > 0) out.append(" • ");
+                String w = warnings.get(i);
+                out.append(i == 0
+                        ? Character.toUpperCase(w.charAt(0))
+                                + w.substring(1)
+                        : w);
+            }
+            out.append(" — ajuste não interpretável");
+        }
+        return out.toString();
+    }
+
     /** CSV das amostras OBD2 + leituras V42 alinhadas por índice. */
     public static String csv(java.util.List<DataSnapshot> samples,
                              java.util.List<java.util.Map<String, String>> v42) {

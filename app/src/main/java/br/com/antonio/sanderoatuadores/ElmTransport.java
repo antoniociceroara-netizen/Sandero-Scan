@@ -130,15 +130,13 @@ public final class ElmTransport {
     }
 
     /**
-     * Forma espacada DDT4All/PyRen de um comando AT. O clone real
-     * interpretou ATKW0 e AT KW0 como consulta ATKW
-     * ("1:-- 2:--"), sem desligar o keyword check.
+     * Forma espacada DDT4All/PyRen de um comando AT.
      */
     public static String spacedAtCommand(String command) {
         String cmd = compactAtCommand(command);
         if (!cmd.startsWith("AT") || cmd.length() <= 2) return cmd;
         String rest = cmd.substring(2);
-        String[] prefixes = {"IIA", "KW", "SH", "WM", "SW", "IB",
+        String[] prefixes = {"IIA", "SH", "WM", "SW", "IB",
                 "ST", "AT", "SP", "FI", "SI", "PC", "WS", "AL",
                 "H", "E", "L", "S"};
         for (String prefix : prefixes) {
@@ -153,7 +151,6 @@ public final class ElmTransport {
                 }
                 value = bytes.toString();
             }
-            if ("KW".equals(prefix)) return "AT KW" + value;
             return "AT " + prefix + (value.isEmpty() ? "" : " " + value);
         }
         return "AT " + rest;
@@ -164,27 +161,7 @@ public final class ElmTransport {
         return upper(command).replaceAll("\\s+", "");
     }
 
-    /** Variantes de ATKW0 aceitas por clones ELM327 diferentes. */
-    public static String[] keywordOffCommands() {
-        return new String[]{"ATKW0", "AT KW0", "ATKW 0", "AT KW 0"};
-    }
-
-    public static boolean isKeywordOffCommand(String command) {
-        return "ATKW0".equals(compactAtCommand(command));
-    }
-
-    /**
-     * Clone respondeu a consulta de keyword ("1:-- 2:--") em vez
-     * de aplicar qualquer variante de ATKW0. Isso nao desliga o
-     * keyword check, mas tambem nao pode bloquear a inicializacao.
-     */
-    public static boolean isKeywordQueryResponse(String response) {
-        String r = upper(response);
-        return r.contains("1:") && r.contains("2:")
-                && !isAdapterOk(response);
-    }
-
-    /** OK real do adaptador; consulta ATKW e BUS INIT nao contam. */
+    /** OK real do adaptador; BUS INIT nao conta. */
     public static boolean isAdapterOk(String response) {
         String r = upper(response);
         return r.contains("OK") && !r.contains("BUS INIT")
@@ -192,25 +169,50 @@ public final class ElmTransport {
     }
 
     /**
-     * Sequencia DDT4All/PyRen antes de slow/fast init, com
-     * espacos DDT4All/PyRen; ATKW0 tem variantes proprias.
-     * AT IIA e enviado depois, junto do AT SP 4/5, para o
-     * AT SI/AT FI acordar o endereco certo (7A motor, 26 UCH).
+     * Configuracao exata antes do primeiro pedido ao modulo
+     * (3.1.21): ATH1 para registrar a resposta completa,
+     * ATSH81<alvo>F1, ATWM81<alvo>F13E, ATIB10, ATSTFF, ATSP5 e
+     * ATIIA<alvo>. Motor alvo 7A; UCH alvo 26. Sem variacoes de
+     * keyword check e sem cabecalho 82 nesta etapa: depois do
+     * BUS INIT OK (ou do primeiro pedido, se ATFI for recusado)
+     * envia-se 10C0 e em seguida 2180, na mesma sessao.
      */
-    public static String[] renaultKwpSetupCommands(String address) {
+    public static String[] renaultKwpExactSetupCommands(String address) {
         String addr = upper(address).trim();
         if (!addr.matches("[0-9A-F]{2}")) return new String[0];
         return new String[]{
-                "AT H1",
-                "AT AL",
-                "AT KW0",
-                "AT SH 82 " + addr + " F1",
-                "AT SW 96",
-                "AT WM 81 " + addr + " F1 3E",
-                "AT IB 10",
-                "AT ST FF",
-                "AT AT 0"
+                "ATH1",
+                "ATSH81" + addr + "F1",
+                "ATWM81" + addr + "F13E",
+                "ATIB10",
+                "ATSTFF",
+                "ATSP5",
+                "ATIIA" + addr
         };
+    }
+
+    /** Cabecalho exato da identificacao: 81<alvo>F1. */
+    public static String renaultKwpExactHeader(String address) {
+        String addr = upper(address).trim();
+        return addr.matches("[0-9A-F]{2}") ? "81" + addr + "F1" : "";
+    }
+
+    /** NO DATA isolado: repetir o pedido antes de reinicializar. */
+    public static boolean isIsolatedNoData(String response) {
+        String r = upper(response);
+        return r.contains("NO DATA")
+                && !r.replaceAll("[^0-9A-F]", "").contains("50C0")
+                && !r.replaceAll("[^0-9A-F]", "").contains("6180");
+    }
+
+    /** Sessao aberta somente com 50C0 do 10C0 E 6180 do 2180. */
+    public static boolean isSessionOpen(String sessionResponse,
+                                        String identResponse) {
+        String session = upper(sessionResponse)
+                .replaceAll("[^0-9A-F]", "");
+        String ident = upper(identResponse)
+                .replaceAll("[^0-9A-F]", "");
+        return session.contains("50C0") && ident.contains("6180");
     }
 
     /**
@@ -242,73 +244,6 @@ public final class ElmTransport {
         return r;
     }
 
-    /** Reuso da sessao OBD2 ja inicializada para modulo Renault. */
-    public static String[] renaultModuleReuseCommands() {
-        return new String[]{"ATH1", "ATAL", "ATAT1", "ATST64"};
-    }
-
-    /**
-     * Codigos Renault KWP encontrados no assembly do APK enviado:
-     * modelos "ATSH81" + endereco + "F1;ATSW96;ATIB10;ATSP" +
-     * protocolo + ";ATFI;", com rotulos "(KWP fast)" e
-     * "(KWP 5baud)" e modulo "UCH" na mesma lista. Sem ATIIA,
-     * ATWM ou ATKW0 nessa sequencia. Equivalente proprio, na
-     * mesma ordem e forma compacta.
-     */
-    public static String[] renaultKwpModuleCommands(String address,
-                                                    boolean fast) {
-        String addr = upper(address).trim();
-        if (!addr.matches("[0-9A-F]{2}")) return new String[0];
-        return new String[]{
-                "ATSH82" + addr + "F1",
-                "ATSW96",
-                "ATIB10",
-                fast ? "ATSP5" : "ATSP4",
-                fast ? "ATFI" : "ATSI"
-        };
-    }
-
-    /**
-     * Variante com endereco de inicializacao explicito: o assembly
-     * traz ATIIA7A/ATIIA10/ATIIA13/ATIIA33 entre os comandos de
-     * conexao. Mesma sequencia Renault KWP, com ATIIA<alvo> antes
-     * do ATFI/ATSI, para clones que nao deduzem o endereco do
-     * cabecalho. Tentada depois da sequencia sem ATIIA.
-     */
-    public static String[] renaultKwpModuleCommandsWithIia(
-            String address, boolean fast) {
-        String addr = upper(address).trim();
-        if (!addr.matches("[0-9A-F]{2}")) return new String[0];
-        return new String[]{
-                "ATSH82" + addr + "F1",
-                "ATSW96",
-                "ATIB10",
-                fast ? "ATSP5" : "ATSP4",
-                "ATIIA" + addr,
-                fast ? "ATFI" : "ATSI"
-        };
-    }
-
-    /** Cabecalho do modulo p/ pedido 2180 (2 bytes): 82<alvo>F1. */
-    public static String renaultKwpModuleHeader(String address) {
-        String addr = upper(address).trim();
-        return addr.matches("[0-9A-F]{2}") ? "82" + addr + "F1" : "";
-    }
-
-    /** Slow init PyRen: AT SP 4 -> AT IIA <alvo> -> AT SI. */
-    public static String[] renaultKwpSlowInitCommands(String address) {
-        String addr = upper(address).trim();
-        if (!addr.matches("[0-9A-F]{2}")) return new String[0];
-        return new String[]{"AT SP 4", "AT IIA " + addr, "AT SI"};
-    }
-
-    /** Fast init DDT: AT SP 5 -> AT IIA <alvo> -> AT FI. */
-    public static String[] renaultKwpFastInitCommands(String address) {
-        String addr = upper(address).trim();
-        if (!addr.matches("[0-9A-F]{2}")) return new String[0];
-        return new String[]{"AT SP 5", "AT IIA " + addr, "AT FI"};
-    }
-
     /** Cabecalho ISO 9141-2 OBD2: 68 <alvo> F1 (ex.: 686AF1). */
     public static String iso9141Header(String functionalAddress) {
         String addr = upper(functionalAddress).trim();
@@ -316,11 +251,10 @@ public final class ElmTransport {
     }
 
     /**
-     * Ordem de identificacao V42 somente leitura. A sequencia
-     * Renault KWP vem primeiro: slow init PyRen (AT SP 4/AT IIA 7A/
-     * AT SI), depois fast init DDT (AT SP 5/AT IIA 7A/AT FI ou 2180
-     * direto se o clone recusar ATFI). CAN fica como fallback;
-     * transporte ja validado nesta sessao vem primeiro.
+     * Ordem de identificacao V42 somente leitura: sequencia
+     * exata K-line ATSP5/ATIIA7A (10C0 depois 2180) primeiro;
+     * CAN somente como fallback quando a conexao nao e K-line
+     * conhecida. Transporte ja validado nesta sessao vem primeiro.
      */
     public static String[] v42TransportOrder(String storedTransport) {
         return v42TransportOrder(storedTransport, false);
@@ -331,7 +265,7 @@ public final class ElmTransport {
         String stored = normalizeV42Transport(storedTransport);
         java.util.List<String> order = new java.util.ArrayList<>();
         if (!stored.isEmpty()) order.add(stored);
-        String[] sequence = {"KWP_FAST_DYN", "KWP_SLOW_DYN", "CAN"};
+        String[] sequence = {"KWP_FAST_DYN", "CAN"};
         for (String item : sequence) {
             if (!order.contains(item)) order.add(item);
         }
@@ -351,19 +285,19 @@ public final class ElmTransport {
         return normalizeV42Transport(transport).startsWith("KWP_");
     }
 
-    /** Cabecalho Renault da identificacao 2180: 827AF1. */
+    /** Cabecalho exato da identificacao 2180: 817AF1. */
     public static String v42TransportHeader(String transport) {
-        return isKwpTransport(transport) ? "827AF1" : "";
+        return isKwpTransport(transport) ? "817AF1" : "";
     }
 
     public static String v42TransportLabel(String transport) {
         String t = normalizeV42Transport(transport);
         if ("CAN".equals(t)) return "CAN ATSP6 7E0/7E8";
         if ("KWP_FAST_DYN".equals(t)) {
-            return "K-line KWP2000 rápido AT SP 5 827AF1";
+            return "K-line KWP2000 rápido ATSP5 817AF1";
         }
         if ("KWP_SLOW_DYN".equals(t)) {
-            return "K-line KWP2000 lento AT SP 4 827AF1";
+            return "K-line KWP2000 lento ATSP4 817AF1";
         }
         return "não detectado";
     }

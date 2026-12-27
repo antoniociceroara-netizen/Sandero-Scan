@@ -87,6 +87,10 @@ public final class MainActivity extends Activity {
             new HashMap<>();
     private final Map<String, TextView> sensorChartStats =
             new HashMap<>();
+    // Contexto RPM/tensao/temperatura nos cartoes existentes de
+    // ajuste de combustivel (0106/0107); sem reorganizar a tela.
+    private final java.util.List<TextView> fuelTrimContextViews =
+            new ArrayList<>();
     private String selectedSensorKey = "OBD2:12";
     private DdtDefinition definition =
             DdtDefinition.builtInSandero2009V42();
@@ -1361,6 +1365,14 @@ public final class MainActivity extends Activity {
             item.addView(top);
             item.addView(text("Referência: " + sensor.observe,
                     13, MUTED, false));
+            if (sensor.pid == 0x06 || sensor.pid == 0x07) {
+                TextView context = text(
+                        DataSnapshot.fuelTrimContext(null, null,
+                                null, null),
+                        13, AMBER, true);
+                item.addView(context);
+                fuelTrimContextViews.add(context);
+            }
             addSensorMiniChart(item, key, sensor.name);
             TextView selection = text("", 12, MUTED, true);
             item.addView(selection);
@@ -3791,6 +3803,18 @@ public final class MainActivity extends Activity {
                 view.setTextColor(GREEN);
             }
         }
+        Double trimVoltage = lastValues.get(0x42);
+        if (trimVoltage == null) {
+            trimVoltage = DataSnapshot.parseVoltage(connectorVoltage);
+        }
+        String trimContext = DataSnapshot.fuelTrimContext(
+                lastValues.get(0x0C), trimVoltage,
+                lastValues.get(0x05), lastValues.get(0x0D));
+        for (TextView context : fuelTrimContextViews) {
+            context.setText(trimContext);
+            context.setTextColor(trimContext.contains("⚠")
+                    ? AMBER : MUTED);
+        }
         for (V42SensorCatalog.Sensor sensor : V42SensorCatalog.ALL) {
             TextView view = sensorValues.get(
                     "V42:" + sensor.name + ":" + sensor.did);
@@ -4165,7 +4189,7 @@ public final class MainActivity extends Activity {
         card.addView(body("Somente leitura: AT e pedidos de leitura "
                 + "(01/02/03/07/09, 21xx, 22xxxx, 3E, 10C0/1081). "
                 + "Escrita, atuador e apagar falhas são bloqueados."));
-        card.addView(body("Ex.: ATI, ATRV, ATSP5, ATSH8226F1, ATFI, "
+        card.addView(body("Ex.: ATI, ATRV, ATSP5, ATSH8126F1, ATFI, "
                 + "2180. Um comando por vez."));
         terminalInput = new EditText(this);
         terminalInput.setHint("Comando (ex.: 2180)");

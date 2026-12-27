@@ -932,18 +932,14 @@ public final class ObdParserTest {
                 && elmClient.contains("adapterCommand(\"ATAT0\", false)"),
                 "sequencia CAN V42 antes de 2180");
         check(elmClient.contains("identifyV42(")
-                && elmClient.contains("\"sem filtro\"")
-                && elmClient.contains("Sem TesterPresent antes")
-                && elmClient.contains("\"sessão de leitura\"")
-                && elmClient.contains("finalKwpFailure(\"central\"")
+                && elmClient.contains("identifyExactKwp(")
+                && elmClient.contains("identifyV42CanZip(")
+                && elmClient.contains("finalKwpFailure(")
                 && elmClient.contains("Abra Terminal / log."),
-                "fallback identificacao V42 somente leitura");
-        check(elmClient.contains("identifyRenaultKwp(\"26\"")
-                && elmClient.contains("renaultKwpSlowInitCommands")
-                && elmClient.contains("renaultKwpFastInitCommands")
-                && elmClient.contains("shortNoResponse(\"UCH\"")
-                && !elmClient.contains("Adaptador recusou ATFI"),
-                "UCH usa sequencia Renault ATIIA26 sem 81 manual");
+                "identificacao V42 exata K-line, CAN fallback");
+        check(elmClient.contains("renaultKwpExactSetupCommands")
+                && elmClient.contains("shortNoResponse("),
+                "UCH usa sequencia exata ATIIA26");
         check(elmClient.contains("connectionDiagnostic()")
                 && elmClient.contains("{\"ATI\", \"ATRV\", \"ATDP\", \"ATDPN\"}")
                 && mainActivity.contains("\"Terminal / log\"")
@@ -964,13 +960,11 @@ public final class ObdParserTest {
                 "cabecalhos KWP 827AF1 e ISO 686AF1");
         check(java.util.Arrays.equals(
                         ElmTransport.v42TransportOrder(""),
-                        new String[]{"KWP_FAST_DYN", "KWP_SLOW_DYN",
-                                "CAN"})
+                        new String[]{"KWP_FAST_DYN", "CAN"})
                 && java.util.Arrays.equals(
                         ElmTransport.v42TransportOrder("KWP_FAST_82", true),
-                        new String[]{"KWP_FAST_DYN", "KWP_SLOW_DYN",
-                                "CAN"}),
-                "ordem V42 fast DDT, slow PyRen, CAN fallback");
+                        new String[]{"KWP_FAST_DYN", "CAN"}),
+                "ordem V42 exata K-line, CAN fallback");
         check(ElmTransport.isCanError("CAN ERROR")
                 && ElmTransport.isBusInitOk("BUS INIT: OK")
                 && !ElmTransport.isBusInitOk("?")
@@ -978,15 +972,11 @@ public final class ObdParserTest {
                 && !ElmTransport.isUsableResponse("NO DATA", "4100")
                 && !ElmTransport.isUsableResponse("CAN ERROR", "4100"),
                 "respostas CAN/K-line/OBD2 distinguidas");
-        check(elmClient.contains("identifyV42Kwp(")
-                && elmClient.contains("ElmTransport.kwpHeader(")
-                && elmClient.contains("\"ATSP5\"")
-                && elmClient.contains("\"ATSP4\"")
-                && elmClient.contains("v42Transport = transport")
-                && elmClient.contains("v42Header = header")
+        check(elmClient.contains("identifyExactKwp(")
+                && elmClient.contains("817AF1")
                 && elmClient.contains("Transporte V42 que respondeu")
                 && elmClient.contains("Abra Terminal / log."),
-                "V42 tenta K-line e guarda transporte validado");
+                "V42 exata K-line guarda transporte validado");
         check(elmClient.contains("public String readObd(")
                 && elmClient.contains("isKwpFastProtocolNumber")
                 && elmClient.contains("\"ATSP3\"")
@@ -998,49 +988,59 @@ public final class ObdParserTest {
                 && mainActivity.contains("elm.readObd(cmd"),
                 "sensores OBD2 reutilizam K-line sem forcar CAN");
 
-        // Regressao 1.4.4: print real ATFI=?, ATSI=OK, mas
-        // 81 manual deu BUS INIT OK/ERROR e 2180 NO DATA.
-        // Sequencia exata DDT4All/PyRen, com ATIIA do alvo.
+        // 3.1.21: sequencia exata motor 7A / UCH 26, sem variantes.
         check(java.util.Arrays.equals(
-                        ElmTransport.renaultKwpSetupCommands("7A"),
-                        new String[]{"AT H1", "AT AL", "AT KW0",
-                                "AT SH 82 7A F1", "AT SW 96",
-                                "AT WM 81 7A F1 3E", "AT IB 10",
-                                "AT ST FF", "AT AT 0"})
+                        ElmTransport.renaultKwpExactSetupCommands("7A"),
+                        new String[]{"ATH1", "ATSH817AF1",
+                                "ATWM817AF13E", "ATIB10", "ATSTFF",
+                                "ATSP5", "ATIIA7A"})
                 && java.util.Arrays.equals(
-                        ElmTransport.renaultKwpSetupCommands("26"),
-                        new String[]{"AT H1", "AT AL", "AT KW0",
-                                "AT SH 82 26 F1", "AT SW 96",
-                                "AT WM 81 26 F1 3E", "AT IB 10",
-                                "AT ST FF", "AT AT 0"}),
-                "setup Renault KWP espacado motor 7A e UCH 26");
-        check(java.util.Arrays.equals(
-                        ElmTransport.renaultKwpSlowInitCommands("7A"),
-                        new String[]{"AT SP 4", "AT IIA 7A", "AT SI"})
-                && java.util.Arrays.equals(
-                        ElmTransport.renaultKwpFastInitCommands("7A"),
-                        new String[]{"AT SP 5", "AT IIA 7A", "AT FI"})
-                && java.util.Arrays.equals(
-                        ElmTransport.renaultKwpSlowInitCommands("26"),
-                        new String[]{"AT SP 4", "AT IIA 26", "AT SI"})
-                && java.util.Arrays.equals(
-                        ElmTransport.renaultKwpFastInitCommands("26"),
-                        new String[]{"AT SP 5", "AT IIA 26", "AT FI"}),
-                "slow PyRen e fast DDT com ATIIA do alvo");
-        check(elmClient.contains("initializeRenaultKwp(")
-                && elmClient.contains("diagnosticAdapterCommand(\"AT AT 1\"")
-                && elmClient.contains("requester.request(\"2180\"")
-                && elmClient.contains("requester.request(\"10C0\"")
-                && elmClient.contains("sessão limpa após 10C0")
-                && elmClient.contains("cleanKwpReset(label, attempts, diagnostic)")
-                && !elmClient.contains("rawCommand(\"81\"")
-                && !elmClient.contains("direto81")
-                && elmClient.contains("827AF1")
-                && elmClient.contains("8226F1"),
-                "sem StartCommunication 81 manual, cabecalho 82");
+                        ElmTransport.renaultKwpExactSetupCommands("26"),
+                        new String[]{"ATH1", "ATSH8126F1",
+                                "ATWM8126F13E", "ATIB10", "ATSTFF",
+                                "ATSP5", "ATIIA26"})
+                && "817AF1".equals(
+                        ElmTransport.renaultKwpExactHeader("7A"))
+                && "8126F1".equals(
+                        ElmTransport.renaultKwpExactHeader("26")),
+                "configuracao exata antes do primeiro pedido");
+        check(elmClient.contains("initializeExactKwp(")
+                && elmClient.contains("sleepChecked(5000)")
+                && elmClient.contains("espera ~5s apos ATPC")
+                && elmClient.contains("817AF1")
+                && elmClient.contains("8126F1"),
+                "ATPC espera 5s antes de nova inicializacao");
+        int exactStart = elmClient.indexOf(
+                "private <T> T identifyExactKwp(");
+        int exactEnd = elmClient.indexOf(
+                "private String requestWithNoDataRepeats(", exactStart);
+        String exact = elmClient.substring(exactStart, exactEnd);
+        check(exactStart >= 0
+                && exact.indexOf("10C0") >= 0
+                && exact.indexOf("2180") > exact.indexOf("10C0")
+                && !exact.contains("cleanKwpReset")
+                && !exact.contains("rawCommand")
+                && exact.contains("isSessionOpen(session, identResponse)"),
+                "10C0 depois 2180 mesma sessao sem ATPC entre");
+        check(ElmTransport.isSessionOpen("50C0", "6180")
+                && !ElmTransport.isSessionOpen("50C0", "NO DATA")
+                && !ElmTransport.isSessionOpen("NO DATA", "6180")
+                && ElmTransport.isIsolatedNoData("BUS INIT: OK | NO DATA")
+                && !ElmTransport.isIsolatedNoData("50C0"),
+                "sessao aberta so 50C0 e 6180; NO DATA isolado");
+        check(elmClient.contains("requestWithNoDataRepeats(")
+                && elmClient.contains("NO DATA isolado; repetindo pedido ")
+                && elmClient.contains("sem reinicializar")
+                && elmClient.contains("resposta completa <= "),
+                "NO DATA repete 1-2x e registra resposta completa ATH1");
+        check(elmClient.contains("fastInitUnsupported = true")
+                && elmClient.contains("ATFI recusado (?); nao repetir")
+                && elmClient.contains("primeiro pedido inicia")
+                && elmClient.contains("BUS INIT OK; 10C0 depois 2180"),
+                "ATFI ? nao repete nesta conexao, pedido inicia barramento");
         check(elmClient.contains("private String v42Request(")
                 && elmClient.contains("private String uchRequest(")
-                && elmClient.contains("cabecalho KWP dinamico")
+                && elmClient.contains("cabecalho")
                 && elmClient.contains("kwpRequest(v42Address")
                 && elmClient.contains("kwpRequest(\"26\""),
                 "pedidos seguintes trocam cabecalho pelo tamanho");
@@ -1108,86 +1108,35 @@ public final class ObdParserTest {
                 && elmClient.contains("boolean startAttempted")
                 && elmClient.contains("boolean sessionOpened"),
                 "auditoria drenagem/ATPC/ATWS/formatacao/sessoes");
-        check(!elmClient.contains("new String[]{\"AT FI\", \"AT SI\", \"direto\"}")
-                && elmClient.contains("new String[]{\"AT FI\", \"direto\"}")
+        check(!elmClient.contains("new String[]{\"ATFI\", \"AT SI\", \"direto\"}")
+                && elmClient.contains("new String[]{\"ATFI\", \"direto\"}")
                 && elmClient.contains("new String[]{\"AT SI\", \"direto\"}"),
                 "clone sem ATFI nao usa ATSI em protocolo rapido");
 
-        // Regressao 1.4.5: clone real ATKW0="1:-- 2:--",
-        // ATIB10="KBusBaud=10400 OK", ATSI=?, ATFI=?,
-        // 2180/10C0=BUS INIT ERROR. Comandos espacados DDT/PyRen.
-        check("AT KW0".equals(ElmTransport.spacedAtCommand("ATKW0"))
-                && "AT FI".equals(ElmTransport.spacedAtCommand("ATFI"))
+        // 3.1.21: variacoes de keyword check removidas.
+        check("AT FI".equals(ElmTransport.spacedAtCommand("ATFI"))
                 && "AT SI".equals(ElmTransport.spacedAtCommand("ATSI"))
                 && "AT IIA 26".equals(
                         ElmTransport.spacedAtCommand("ATIIA26"))
-                && "AT IIA 7A".equals(
-                        ElmTransport.spacedAtCommand("ATIIA7A"))
-                && "AT SH 82 26 F1".equals(
-                        ElmTransport.spacedAtCommand("ATSH8226F1"))
+                && "AT SH 81 26 F1".equals(
+                        ElmTransport.spacedAtCommand("ATSH8126F1"))
                 && "AT WM 81 26 F1 3E".equals(
-                        ElmTransport.spacedAtCommand("ATWM8126F13E"))
-                && "AT SW 96".equals(
-                        ElmTransport.spacedAtCommand("ATSW96"))
-                && "AT IB 10".equals(
-                        ElmTransport.spacedAtCommand("ATIB10"))
-                && "AT ST FF".equals(
-                        ElmTransport.spacedAtCommand("ATSTFF"))
-                && "AT AT 0".equals(
-                        ElmTransport.spacedAtCommand("ATAT0"))
-                && "AT AT 1".equals(
-                        ElmTransport.spacedAtCommand("ATAT1"))
-                && "AT SP 4".equals(
-                        ElmTransport.spacedAtCommand("ATSP4"))
-                && "AT SP 5".equals(
-                        ElmTransport.spacedAtCommand("ATSP5")),
+                        ElmTransport.spacedAtCommand("ATWM8126F13E")),
                 "comandos espacados clone UCH/motor");
-        check(ElmTransport.isKeywordQueryResponse("1:-- 2:--")
-                && !ElmTransport.isAdapterOk("1:-- 2:--")
+        check(!ElmTransport.isAdapterOk("1:-- 2:--")
                 && ElmTransport.isAdapterOk("OK")
                 && ElmTransport.isAdapterOk("KBusBaud=10400 OK")
                 && !ElmTransport.isAdapterOk("?")
                 && !ElmTransport.isAdapterOk("BUS INIT: ERROR"),
-                "ATKW consulta nao conta, so OK aplica");
-        check(elmClient.contains("isKeywordQueryResponse(response)")
-                && elmClient.contains("spacedAtCommand(cmd)")
-                && elmClient.contains("Adaptador não aplicou ")
-                && elmClient.contains("adapterCommand(\"AT KW0\", true)")
-                && elmClient.contains("Nao encerrar sem tentar a outra variante"),
-                "retry AT KW0 espacado e UCH tenta fast");
-        check(elmClient.contains(
-                        "diagnostic.append(\"\\n- \").append(label)")
-                && elmClient.contains(
-                        "completo no diagnostico")
-                && elmClient.contains(
-                        "curto nas tentativas"),
-                "erro curto, log completo no diagnostico");
-
-        // Regressao 1.4.6: AT KW0 tambem respondeu "1:-- 2:--"
-        // e a 1.4.5 bloqueou slow/fast sem tentar inicializar.
-        check(java.util.Arrays.equals(
-                        ElmTransport.keywordOffCommands(),
-                        new String[]{"ATKW0", "AT KW0",
-                                "ATKW 0", "AT KW 0"})
-                && ElmTransport.isKeywordOffCommand("ATKW0")
-                && ElmTransport.isKeywordOffCommand("AT KW0")
-                && ElmTransport.isKeywordOffCommand("ATKW 0")
-                && ElmTransport.isKeywordOffCommand("AT KW 0")
-                && !ElmTransport.isKeywordOffCommand("ATKW1"),
-                "quatro variantes ATKW0");
-        check(elmClient.contains("keywordOffCommands()")
-                && elmClient.contains(
-                        "keyword check não desligado; ")
-                && elmClient.contains(
-                        "continuando AT SI/AT FI/2180")
-                && elmClient.contains(
-                        "continuando inicialização"),
-                "keyword check nao aplicado nao bloqueia init");
-        check(elmClient.contains("keywordOffUnsupported")
+                "consulta nao conta, so OK aplica");
+        check(!elmClient.contains("KW0")
                 && elmClient.contains("slowInitUnsupported")
                 && elmClient.contains("fastInitUnsupported")
                 && elmClient.contains("finalKwpFailure("),
-                "capacidades lembradas sem loop de tentativas");
+                "sem variacoes keyword; capacidades lembradas");
+        check(elmClient.contains("resposta completa")
+                && elmClient.contains("finalKwpFailure"),
+                "erro curto, log completo no diagnostico");
 
         // Clone real: so responde se o comprimento KWP bater.
         // 81<alvo>F1 truncava 2180; 82<alvo>F1 e o quadro certo.
@@ -1205,9 +1154,9 @@ public final class ObdParserTest {
                         ElmTransport.kwpHeaderCommand("26", "2180"))
                 && "AT SH 82 7A F1".equals(
                         ElmTransport.kwpHeaderCommand("7A", "2180")),
-                "clone so responde 8226F1/827AF1 no 2180");
+                "cabecalho dinamico pedidos seguintes pelo tamanho");
         check(elmClient.contains("currentKwpHeader")
-                && elmClient.contains("AT AL")
+                && elmClient.contains("ATAL")
                 && elmClient.contains("BUS INIT: OK | NO DATA"),
                 "ATAL e troca ATSH so quando tamanho muda");
 
@@ -1221,12 +1170,9 @@ public final class ObdParserTest {
                 && mainActivity.contains("elm.readFaults()")
                 && mainActivity.contains("showSection(0)"),
                 "fluxo conectar protocolo dados falhas modulos");
-        check(elmClient.contains("identifyRenaultKwpReusingObd")
-                && elmClient.contains("sessão OBD2 reaproveitada")
-                && elmClient.contains("Restabelecendo OBD2 simples")
-                && elmClient.contains("public String[] readFaults()")
+        check(elmClient.contains("public String[] readFaults()")
                 && elmClient.contains("obdExpectedPrefix"),
-                "reaproveita sessao OBD2 e le falhas 03/07");
+                "le falhas 03/07");
 
         check(java.util.Arrays.equals(
                         ElmTransport.genericObdInitCommands(),
@@ -1234,26 +1180,12 @@ public final class ObdParserTest {
                                 "ATSP0", "ATM0", "ATS0", "ATAT1",
                                 "ATAL", "ATST64"})
                 && java.util.Arrays.equals(
-                        ElmTransport.renaultModuleReuseCommands(),
-                        new String[]{"ATH1", "ATAL", "ATAT1", "ATST64"})
-                && elmClient.contains("genericObdInitCommands()")
-                && elmClient.contains("renaultModuleReuseCommands()")
-                && !elmClient.contains(
-                        "diagnosticAdapterCommand(\"AT IIA \" + address"),
-                "interoperabilidade OBD2 ATZ/ATE0/ATST64 sem ATIIA no reuso");
-
-        check(java.util.Arrays.equals(
-                        ElmTransport.renaultKwpModuleCommands("26", true),
-                        new String[]{"ATSH8226F1", "ATSW96", "ATIB10",
-                                "ATSP5", "ATFI"})
-                && java.util.Arrays.equals(
-                        ElmTransport.renaultKwpModuleCommands("7A", false),
-                        new String[]{"ATSH827AF1", "ATSW96", "ATIB10",
-                                "ATSP4", "ATSI"})
-                && "8226F1".equals(
-                        ElmTransport.renaultKwpModuleHeader("26"))
-                && elmClient.contains("identifyRenaultKwpModule"),
-                "codigos Renault KWP ATSH82 SW96 IB10 SP5 FI");
+                        ElmTransport.renaultKwpExactSetupCommands("7A"),
+                        new String[]{"ATH1", "ATSH817AF1",
+                                "ATWM817AF13E", "ATIB10", "ATSTFF",
+                                "ATSP5", "ATIIA7A"})
+                && elmClient.contains("genericObdInitCommands()"),
+                "interoperabilidade OBD2 e exata motor");
 
         check("010C1".equals(ElmTransport.obdMode01Request("010C", true))
                 && "01141".equals(ElmTransport.obdMode01Request("0114", true))
@@ -1275,26 +1207,28 @@ public final class ObdParserTest {
                 && elmClient.contains("lastIdentificationResponse(")
                 && !elmClient.contains("Tentativas: \" + attempts"),
                 "erro curto UCH/motor sem culpar adaptador");
-        // Sessao limpa: identificacao, reinicializacao, sessao
-        // primeiro e identificacao de novo; nunca sessao na mesma
-        // inicializacao morta apos NO DATA.
-        int cleanStart = elmClient.indexOf(
-                "private <T> T identifyWithCleanSessionRetry(");
-        int cleanEnd = elmClient.indexOf(
-                "private <T> T identifyRenaultKwpReusingObd(",
-                cleanStart);
-        String cleanRetry = elmClient.substring(cleanStart, cleanEnd);
-        int firstIdent = cleanRetry.indexOf("\"2180\"");
-        int resetAt = cleanRetry.indexOf("cleanKwpReset(label +",
-                firstIdent);
-        int sessionAt = cleanRetry.indexOf("\"10C0\"", resetAt);
-        int secondIdent = cleanRetry.indexOf("\"2180\"", sessionAt);
-        check(cleanStart >= 0 && firstIdent >= 0 && resetAt > firstIdent
-                && sessionAt > resetAt && secondIdent > sessionAt
-                && cleanRetry.contains("identificationSignatures.add")
-                && elmClient.contains("identifyWithCleanSessionRetry(")
-                && elmClient.contains("sessão limpa após 10C0"),
-                "10C0 primeiro so apos reinicializacao limpa");
+        // AutoIdent: definicao CAN x conexao K-line; sem
+        // correspondencia, atuadores bloqueados.
+        check(elmClient.contains("AutoIdent definicao")
+                && elmClient.contains("6180 lido: ")
+                && elmClient.contains("correspondencia: ")
+                && elmClient.contains("atuadores bloqueados")
+                && elmClient.contains("nao corresponde ao AutoIdent"),
+                "AutoIdent comparado, bloqueia sem correspondencia");
+        // Item 9: contexto nos cartoes existentes de ajuste.
+        check(DataSnapshot.fuelTrimContext(750.0, 14.1, 90.0, 0.0)
+                        .contains("RPM 750")
+                && DataSnapshot.fuelTrimContext(750.0, 14.1, 90.0, 0.0)
+                        .contains("Motor quente em marcha lenta")
+                && DataSnapshot.fuelTrimContext(750.0, 14.1, 62.0, 0.0)
+                        .contains("Motor não quente")
+                && DataSnapshot.fuelTrimContext(2500.0, 14.1, 90.0, 0.0)
+                        .contains("Fora da marcha lenta")
+                && DataSnapshot.fuelTrimContext(null, null, null, null)
+                        .contains("ajuste não interpretável")
+                && mainActivity.contains("fuelTrimContextViews")
+                && mainActivity.contains("sensor.pid == 0x06"),
+                "ajuste combustivel com RPM tensao temperatura e aviso");
         // Terminal manual somente leitura.
         for (String terminalAllowed : new String[]{"AT", "ATI", "ATRV",
                 "ATDP", "ATDPN", "ATSP5", "ATSP4", "ATSH8226F1",
@@ -1758,16 +1692,14 @@ public final class ObdParserTest {
                 && RenaultCanProfiles.startCommands().length == 2,
                 "54 perfis CAN Renault, sessoes 10C0/1003");
         check(java.util.Arrays.equals(
-                ElmTransport.renaultKwpModuleCommandsWithIia(
-                        "7A", true),
-                new String[]{"ATSH827AF1", "ATSW96", "ATIB10",
-                        "ATSP5", "ATIIA7A", "ATFI"}),
-                "Renault KWP fast com ATIIA7A");
+                ElmTransport.renaultKwpExactSetupCommands("7A"),
+                new String[]{"ATH1", "ATSH817AF1", "ATWM817AF13E",
+                        "ATIB10", "ATSTFF", "ATSP5", "ATIIA7A"}),
+                "exata motor ATIIA7A");
         check(java.util.Arrays.equals(
-                ElmTransport.renaultKwpModuleCommandsWithIia(
-                        "26", false),
-                new String[]{"ATSH8226F1", "ATSW96", "ATIB10",
-                        "ATSP4", "ATIIA26", "ATSI"}),
-                "Renault KWP 5baud UCH com ATIIA26");
+                ElmTransport.renaultKwpExactSetupCommands("26"),
+                new String[]{"ATH1", "ATSH8126F1", "ATWM8126F13E",
+                        "ATIB10", "ATSTFF", "ATSP5", "ATIIA26"}),
+                "exata UCH ATIIA26");
     }
 }

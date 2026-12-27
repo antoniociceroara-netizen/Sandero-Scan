@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.20** (`versionCode` 82). Nome visível:
+Versão atual: **3.1.21** (`versionCode` 83). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.20.apk`.
+`sandero-scan-3.1.21.apk`.
 
 ## Recursos
 
@@ -49,6 +49,33 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.21
+
+- `versionCode`: 83
+- `versionName`: 3.1.21
+- Identificação K-line exata do motor (7A) e da UCH (26), sem
+  variantes: `ATPC`, espera de ~5 s, configuração antes do
+  primeiro pedido `ATH1`, `ATSH817AF1`/`ATSH8126F1`,
+  `ATWM817AF13E`/`ATWM8126F13E`, `ATIB10`, `ATSTFF`, `ATSP5`,
+  `ATIIA7A`/`ATIIA26` e `ATFI`. Depois do `BUS INIT OK`,
+  `10C0` e em seguida `2180` na mesma sessão, sem `ATPC`
+  entre os dois. Se `ATFI` responder `?`, não repete `ATFI`
+  nesta conexão: o primeiro pedido (`10C0`) inicia o
+  barramento. `NO DATA` isolado repete o mesmo pedido até
+  2 vezes antes de reinicializar. Variações de keyword check
+  removidas. Resposta completa com `ATH1` de `10C0`/`2180`
+  registrada; sessão aberta somente com `50C0` e `6180`.
+- AutoIdent comparado: a definição V42 é CAN, a conexão é
+  K-line; o `6180` lido é comparado ao AutoIdent da definição
+  e, sem correspondência, os atuadores ficam bloqueados.
+  CAN só é tentado se a conexão não for K-line conhecida e
+  nenhum `6180` tiver sido lido.
+- Cartões existentes de ajuste curto/longo mostram RPM,
+  tensão e temperatura do motor junto do ajuste, com aviso
+  de motor não quente/fora da marcha lenta. Sem alteração
+  de layout; gráfico da 3.1.19 congelado. Não comprovado
+  no carro.
 
 ## Versão 3.1.19
 

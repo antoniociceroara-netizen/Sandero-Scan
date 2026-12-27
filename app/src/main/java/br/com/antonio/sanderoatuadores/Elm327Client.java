@@ -33,16 +33,6 @@ public final class Elm327Client {
         T check(String response, String label) throws IOException;
     }
 
-    /** Inicializacao (ou reinicializacao) de uma variante KWP. */
-    private interface KwpInitializer {
-        boolean initialize() throws IOException;
-    }
-
-    /** Pedido na variante KWP ja inicializada. */
-    private interface KwpRequester {
-        String request(String request, long timeoutMs) throws IOException;
-    }
-
     private final Logger logger;
     private final Object commandLock = new Object();
     private volatile BluetoothSocket socket;
@@ -53,9 +43,9 @@ public final class Elm327Client {
     // aplicativo. Reutilizado primeiro em testes/sensores; a
     // identificacao continua obrigatoria antes de qualquer atuador.
     private volatile String v42Transport = "";
-    // Cabecalho KWP dinamico: o clone nao ajusta o comprimento.
-    // 2180/10C0/1081 usam 82<alvo>F1; pedidos de 1 byte usam
-    // 81<alvo>F1; 3 bytes usam 83<alvo>F1, etc.
+    // Identificacao exata usa ATSH81<alvo>F1 (10C0 depois 2180).
+    // Pedidos seguintes ao modulo ja identificado usam cabecalho
+    // dinamico pelo tamanho real do pedido (82/83/...<alvo>F1).
     private volatile String v42Header = "";
     private volatile String v42Address = "7A";
     private volatile String uchTransport = "";
@@ -71,7 +61,6 @@ public final class Elm327Client {
     private volatile boolean obdDetectionFailed;
     // Capacidades ausentes neste clone; nao repetir tentativas
     // inuteis a cada variante/motor/UCH/OBD2 na mesma conexao.
-    private volatile boolean keywordOffUnsupported;
     private volatile boolean slowInitUnsupported;
     private volatile boolean fastInitUnsupported;
     // Capacidades reais deste adaptador nesta conexao: comando AT
@@ -79,10 +68,6 @@ public final class Elm327Client {
     private final java.util.Set<String> refusedAdapterCommands =
             java.util.Collections.synchronizedSet(
                     new java.util.LinkedHashSet<>());
-    // Variantes de identificacao ja tentadas nesta chamada: nenhuma
-    // tentativa identica (mesmo rotulo/transporte/cabecalho) repete.
-    private final java.util.Set<String> identificationSignatures =
-            new java.util.HashSet<>();
     private volatile String transportDiagnostic =
             "Transporte V42: ainda não testado.\n"
                     + "Transporte OBD2: ainda não testado.";
@@ -101,11 +86,9 @@ public final class Elm327Client {
     public String adapterCapabilitySummary() {
         StringBuilder out = new StringBuilder(
                 "Capacidades reais do adaptador nesta conexao: ");
-        out.append("ATKW0=").append(keywordOffUnsupported
-                ? "nao aplicado" : "nao recusado");
-        out.append(", AT SI=").append(slowInitUnsupported
+        out.append("AT SI=").append(slowInitUnsupported
                 ? "recusado" : "nao recusado");
-        out.append(", AT FI=").append(fastInitUnsupported
+        out.append(", ATFI=").append(fastInitUnsupported
                 ? "recusado" : "nao recusado");
         out.append(", comandos AT recusados=");
         synchronized (refusedAdapterCommands) {
@@ -208,7 +191,6 @@ public final class Elm327Client {
             currentAdapterMode = "";
             currentKwpAddress = "";
             currentKwpHeader = "";
-            keywordOffUnsupported = false;
             slowInitUnsupported = false;
             fastInitUnsupported = false;
             refusedAdapterCommands.clear();
@@ -908,363 +890,143 @@ public final class Elm327Client {
     }
 
     /**
-     * Configura KWP2000/K-line da UCH e identifica a central com
-     * a sequencia Renault exata: setup DDT/PyRen, slow init
-     * AT SP 4/AT IIA 26/AT SI e, se falhar, fast init
-     * AT SP 5/AT IIA 26/AT FI (ou 2180 direto se o clone recusar
-     * AT FI). Sem StartCommunication 81 manual: o ELM327 faz o
-     * start communication na inicializacao. Retorna a resposta
-     * 6180 compativel; atuador/configuracao so depois disso.
+     * Identificacao exata do modulo K-line (3.1.21), somente
+     * leitura. Cada inicializacao: ATPC, espera de ~5 s,
+     * configuracao exata (ATH1, ATSH81<alvo>F1, ATWM81<alvo>F13E,
+     * ATIB10, ATSTFF, ATSP5, ATIIA<alvo>) e ATFI se ainda nao
+     * recusado nesta conexao. Depois do BUS INIT OK envia 10C0 e
+     * em seguida 2180, na mesma sessao, sem ATPC entre os dois.
+     * Se ATFI responder "?", nao repete ATFI nesta conexao: o
+     * primeiro pedido (10C0) inicia o barramento. NO DATA isolado
+     * repete o mesmo pedido ate 2 vezes antes de reinicializar.
+     * Sessao aberta somente com 50C0 E 6180; resposta completa
+     * com ATH1 de 10C0/2180 registrada no diagnostico e no log.
+     * Sem 6180 compativel, nada de atuador/escrita e liberado.
      */
-    /**
-     * Modelo Car Scanner: a sessao OBD2 que ja respondeu 4100
-     * nao e derrubada. Troca so ATH1/ATAL/ATAT1/ATST64 e o cabecalho
-     * dinamico 82<alvo>F1, e pede 2180 na mesma inicializacao.
-     * Se o adaptador voltou ao padrao, restabelece primeiro o
-     * OBD2 simples guardado (0100) e reaproveita essa sessao.
-     */
-    /**
-     * Identificacao de uma variante KWP com sessao limpa.
-     * Primeiro pedido de identificacao na inicializacao da variante.
-     * Se nao identificar, o barramento/adaptador e reinicializado
-     * entre as tentativas e so entao a sessao e aberta primeiro,
-     * seguida do pedido de identificacao, numa inicializacao limpa:
-     * nunca se envia abertura de sessao na mesma sessao morta apos
-     * NO DATA. Identificacao 6180 compativel continua obrigatoria;
-     * sem ela, nada de atuador/escrita e liberado.
-     */
-    private <T> T identifyWithCleanSessionRetry(
-            String label, StringBuilder attempts,
-            StringBuilder diagnostic, KwpIdentification<T> checker,
-            boolean resetBeforeFirst, boolean resetBeforeSession,
-            KwpInitializer initializer, KwpRequester requester)
-            throws IOException {
-        if (!identificationSignatures.add(label)) {
-            diagnostic.append("\n- ").append(label)
-                    .append(" já tentado nesta identificação; "
-                            + "não repetir");
-            return null;
-        }
-        if (resetBeforeFirst) {
-            cleanKwpReset(label, attempts, diagnostic);
-        }
-        if (!initializer.initialize()) return null;
-        String response = requester.request("2180", 15000);
-        T ident = checker.check(response, label);
-        if (ident != null) return ident;
-        diagnostic.append("\n- ").append(label)
-                .append(" sem identificação; reinicializando "
-                        + "barramento/adaptador antes da sessão");
-        logger.log(label + " sem identificação; reinicializando "
-                + "antes de abrir sessão");
-        if (resetBeforeSession) {
-            cleanKwpReset(label + " sessão limpa", attempts,
-                    diagnostic);
-        }
-        if (!initializer.initialize()) return null;
-        String session = requester.request("10C0", 10000);
-        attempts.append(label).append(" sessão limpa 10C0=")
-                .append(oneLine(session)).append("; ");
-        diagnostic.append("\n- ").append(label)
-                .append(" sessão limpa 10C0 <= ")
-                .append(oneLine(session));
-        String sessionHex = normalizeHex(session);
-        if (!sessionHex.contains("50C0")
-                && !sessionHex.endsWith("50")) return null;
-        try {
-            String repeated = requester.request("2180", 15000);
-            return checker.check(repeated,
-                    label + " sessão limpa após 10C0");
-        } finally {
-            if (connected) {
-                try {
-                    String back = requester.request("1081", 5000);
-                    diagnostic.append("\n- ").append(label)
-                            .append(" sessão limpa 1081 <= ")
-                            .append(oneLine(back));
-                } catch (IOException e) {
-                    if (!connected) throw e;
-                    diagnostic.append("\n- ").append(label)
-                            .append(" sessão limpa 1081 <= erro: ")
-                            .append(e.getMessage());
-                }
-            }
-        }
-    }
-
-    private <T> T identifyRenaultKwpReusingObd(
-            String address, String label, StringBuilder attempts,
-            StringBuilder diagnostic, KwpIdentification<T> checker)
-            throws IOException {
-        if (obdTransport.isEmpty()
-                || "ATSP6".equals(obdTransport)) {
-            return null;
-        }
-        String reuseLabel = label + " sessão OBD2 reaproveitada";
-        // Primeira vez reaproveita a sessao OBD2 sem derrubar; se a
-        // identificacao falhar, a sessao limpa reinicializa o
-        // barramento/adaptador e restabelece o OBD2 antes da sessao.
-        return identifyWithCleanSessionRetry(reuseLabel, attempts,
-                diagnostic, checker, false, true,
-                () -> {
-                    if (!"OBD".equals(currentAdapterMode)) {
-                        StringBuilder obdDiagnostic =
-                                new StringBuilder(
-                                        "Restabelecendo OBD2 simples "
-                                                + "antes do modulo:");
-                        String obd = tryObdTransport(obdTransport,
-                                obdHeader, "0100", obdDiagnostic);
-                        diagnostic.append("\n").append(obdDiagnostic);
-                        if (obd == null) return false;
-                    }
-                    for (String cmd
-                            : ElmTransport.renaultModuleReuseCommands()) {
-                        diagnosticAdapterCommand(cmd, false, reuseLabel,
-                                attempts, diagnostic);
-                    }
-                    return true;
-                },
-                (request, timeoutMs) -> kwpRequest(address, request,
-                        timeoutMs, reuseLabel, attempts, diagnostic));
-    }
-
-    /**
-     * Sequencia Renault KWP do APK enviado, equivalente propria:
-     * ATSH82<alvo>F1;ATSW96;ATIB10;ATSP5;ATFI; (fast) ou
-     * ATSP4;ATSI (5 baud), cabecalho fixo 81 e 2180 direto.
-     * Sem ATIIA/ATWM/ATKW0/ATSTFF antes. Se ATFI/ATSI for
-     * recusado pelo clone, o 2180 direto dispara a inicializacao.
-     * Identificacao 6180 compativel continua obrigatoria.
-     */
-    private <T> T identifyRenaultKwpModule(String address,
-            boolean fast, String label, StringBuilder attempts,
-            StringBuilder diagnostic, KwpIdentification<T> checker)
-            throws IOException {
-        return identifyRenaultKwpModule(address, fast, false, label,
-                attempts, diagnostic, checker);
-    }
-
-    private <T> T identifyRenaultKwpModule(String address,
-            boolean fast, boolean withIia, String label,
+    private <T> T identifyExactKwp(String address, String label,
             StringBuilder attempts, StringBuilder diagnostic,
             KwpIdentification<T> checker) throws IOException {
-        String moduleLabel = label + " Renault KWP "
-                + (fast ? "fast ATSP5/ATFI" : "5baud ATSP4/ATSI")
-                + (withIia ? " ATIIA" + address : "")
-                + " " + ElmTransport.renaultKwpModuleHeader(address);
-        return identifyWithCleanSessionRetry(moduleLabel, attempts,
-                diagnostic, checker, true, true,
-                () -> {
-                    for (String cmd : withIia
-                            ? ElmTransport
-                                    .renaultKwpModuleCommandsWithIia(
-                                            address, fast)
-                            : ElmTransport.renaultKwpModuleCommands(
-                                    address, fast)) {
-                        String response = rawCommand(cmd,
-                                cmd.startsWith("ATFI")
-                                        || cmd.startsWith("ATSI")
-                                        ? 15000 : 5000);
-                        diagnostic.append("\n- ").append(moduleLabel)
-                                .append(" ").append(cmd).append(" <= ")
-                                .append(oneLine(response));
-                        if (ElmTransport.isAdapterRefusal(response)
-                                && !cmd.startsWith("ATFI")
-                                && !cmd.startsWith("ATSI")) {
-                            attempts.append(moduleLabel).append(" ")
-                                    .append(cmd).append("=")
-                                    .append(oneLine(response))
-                                    .append("; ");
-                        }
-                        // Recusa da forma compacta ATFI/ATSI nao
-                        // marca a forma espacada AT FI/AT SI.
-                    }
-                    currentKwpAddress = address;
-                    currentKwpHeader = ElmTransport
-                            .renaultKwpModuleHeader(address);
-                    currentAdapterMode = "";
-                    return true;
-                },
-                (request, timeoutMs) -> rawCommand(request, timeoutMs));
+        for (int init = 1; init <= 3; init++) {
+            String attemptLabel = label + " exata " + init;
+            initializeExactKwp(address, attemptLabel, attempts,
+                    diagnostic);
+            String session = requestWithNoDataRepeats("10C0",
+                    attemptLabel, attempts, diagnostic);
+            if (!normalizeHex(session).contains("50C0")) {
+                diagnostic.append("\n- ").append(attemptLabel)
+                        .append(" sessao nao aberta: sem 50C0"
+                                + " (sessao aberta so com 50C0 e 6180)");
+                logger.log(attemptLabel
+                        + " sem 50C0; sessao nao aberta");
+                continue;
+            }
+            // Mesma sessao: nenhum ATPC entre 10C0 e 2180.
+            String identResponse = requestWithNoDataRepeats("2180",
+                    attemptLabel, attempts, diagnostic);
+            if (!ElmTransport.isSessionOpen(session, identResponse)) {
+                diagnostic.append("\n- ").append(attemptLabel)
+                        .append(" sessao nao aberta: 50C0 sem 6180"
+                                + " (sessao aberta so com 50C0 e 6180)");
+                logger.log(attemptLabel
+                        + " 50C0 sem 6180; sessao nao aberta");
+                continue;
+            }
+            T ident = checker.check(identResponse, attemptLabel);
+            if (ident != null) {
+                diagnostic.append("\n- ").append(attemptLabel)
+                        .append(" sessao aberta: 50C0 e 6180");
+                return ident;
+            }
+            diagnostic.append("\n- ").append(attemptLabel)
+                    .append(" 6180 nao decodificou/compativel;"
+                            + " reinicializando");
+        }
+        return null;
     }
 
+    /**
+     * Pedido de identificacao com resposta completa registrada.
+     * NO DATA isolado repete o mesmo pedido 1-2 vezes, na mesma
+     * sessao, antes de qualquer reinicializacao.
+     */
+    private String requestWithNoDataRepeats(String request,
+            String label, StringBuilder attempts,
+            StringBuilder diagnostic) throws IOException {
+        String response = rawCommand(request, 15000);
+        attempts.append(label).append(" ").append(request).append("=")
+                .append(oneLine(response)).append("; ");
+        diagnostic.append("\n- ").append(label).append(" ATH1 ")
+                .append(request).append(" resposta completa <= ")
+                .append(oneLine(response));
+        for (int repeat = 1; repeat <= 2
+                && ElmTransport.isIsolatedNoData(response); repeat++) {
+            diagnostic.append("\n- ").append(label).append(" ")
+                    .append(request).append(" NO DATA isolado;"
+                            + " repetindo pedido ").append(repeat)
+                    .append("/2 sem reinicializar");
+            logger.log(label + " " + request
+                    + " NO DATA isolado; repetindo pedido "
+                    + repeat + "/2 sem reinicializar");
+            response = rawCommand(request, 15000);
+            attempts.append(label).append(" ").append(request)
+                    .append(" repeticao ").append(repeat).append("=")
+                    .append(oneLine(response)).append("; ");
+            diagnostic.append("\n- ").append(label).append(" ATH1 ")
+                    .append(request).append(" repeticao ")
+                    .append(repeat).append(" resposta completa <= ")
+                    .append(oneLine(response));
+        }
+        return response;
+    }
+
+    /**
+     * Configura KWP2000/K-line da UCH (alvo 26) com a sequencia
+     * exata e identifica a central: 10C0 depois 2180, sessao
+     * aberta so com 50C0 e 6180 compativel. Retorna a resposta
+     * 6180 compativel; atuador/configuracao so depois disso.
+     */
     private String configureUchTransport() throws IOException {
-        identificationSignatures.clear();
         StringBuilder attempts = new StringBuilder();
         StringBuilder diagnostic = new StringBuilder(
-                "Tentativas UCH (sequência Renault KWP, somente "
-                        + "leitura 2180/10C0; perfis conhecidos: "
+                "Tentativas UCH (sequencia exata K-line, somente "
+                        + "leitura 10C0 depois 2180; perfis conhecidos: "
                         + RenaultCanProfiles.describe() + "):");
-        java.util.List<String> order = new java.util.ArrayList<>();
-        String stored = ElmTransport.normalizeV42Transport(uchTransport);
-        if (!stored.isEmpty() && ElmTransport.isKwpTransport(stored)) {
-            order.add(stored);
-        }
-        for (String variant : new String[]{"KWP_SLOW_DYN",
-                "KWP_FAST_DYN"}) {
-            if (!order.contains(variant)) order.add(variant);
-        }
-        for (boolean[] variant : new boolean[][]{{true, false},
-                {false, false}, {true, true}, {false, true}}) {
-            boolean fast = variant[0];
-            boolean withIia = variant[1];
-            try {
-                String moduleIdent = identifyRenaultKwpModule("26",
-                        fast, withIia, "UCH", attempts, diagnostic,
-                        (response, attemptLabel) -> {
-                            attempts.append(attemptLabel).append(" 2180=")
-                                    .append(oneLine(response))
-                                    .append("; ");
-                            diagnostic.append("\n- ")
-                                    .append(attemptLabel)
-                                    .append(" 2180 <= ")
-                                    .append(oneLine(response));
-                            UchCatalog.Identification ident =
-                                    UchCatalog.parseIdentification(
-                                            response);
-                            if (ident == null) return null;
-                            if (!ident.matches()) {
-                                uchDiagnostic = diagnostic.toString();
-                                throw new IOException(
-                                        "UCH incompatível: "
-                                                + ident.describe()
-                                                + " fornecedor "
-                                                + ident.supplier
-                                                + " software "
-                                                + ident.software
-                                                + " versão "
-                                                + ident.version + ".");
-                            }
-                            return response;
-                        });
-                if (moduleIdent != null) {
-                    UchCatalog.Identification ident =
-                            UchCatalog.parseIdentification(moduleIdent);
-                    uchTransport = fast ? "KWP_FAST_DYN"
-                            : "KWP_SLOW_DYN";
-                    uchHeader = "8226F1";
-                    currentAdapterMode = "UCH:" + uchTransport;
-                    diagnostic.append(
-                            "\nTransporte UCH que respondeu: ")
-                            .append("Renault KWP ")
-                            .append(fast ? "fast" : "5baud")
-                            .append(" 8226F1 • ")
-                            .append(ident.describe());
-                    uchDiagnostic = diagnostic.toString();
-                    return moduleIdent;
-                }
-            } catch (IOException e) {
-                if (!connected || (e.getMessage() != null
-                        && e.getMessage().startsWith(
-                                "UCH incompatível"))) {
-                    throw e;
-                }
-                diagnostic.append("\n- UCH Renault KWP ")
-                        .append(fast ? "fast" : "5baud")
-                        .append(": ").append(e.getMessage());
-            }
-            if (connected) sleepChecked(300);
-        }
+        String identResponse;
         try {
-            String reused = identifyRenaultKwpReusingObd("26",
-                    "UCH K-line KWP2000", attempts, diagnostic,
-                    (response, attemptLabel) -> {
-                        attempts.append(attemptLabel).append(" 2180=")
-                                .append(oneLine(response)).append("; ");
-                        diagnostic.append("\n- ").append(attemptLabel)
-                                .append(" 2180 <= ")
-                                .append(oneLine(response));
+            identResponse = identifyExactKwp("26", "UCH", attempts,
+                    diagnostic, (response, attemptLabel) -> {
                         UchCatalog.Identification ident =
                                 UchCatalog.parseIdentification(response);
                         if (ident == null) return null;
                         if (!ident.matches()) {
                             uchDiagnostic = diagnostic.toString();
-                            throw new IOException("UCH incompatível: "
-                                    + ident.describe() + " fornecedor "
-                                    + ident.supplier + " software "
-                                    + ident.software + " versão "
-                                    + ident.version + ".");
+                            throw new IOException(
+                                    "UCH incompatível: "
+                                            + ident.describe()
+                                            + " fornecedor " + ident.supplier
+                                            + " software " + ident.software
+                                            + " versão " + ident.version
+                                            + ". Atuadores bloqueados.");
                         }
                         return response;
                     });
-            if (reused != null) {
-                UchCatalog.Identification ident =
-                        UchCatalog.parseIdentification(reused);
-                uchTransport = "ATSP4".equals(obdTransport)
-                        ? "KWP_SLOW_DYN" : "KWP_FAST_DYN";
-                uchHeader = "8226F1";
-                currentAdapterMode = "UCH:" + uchTransport;
-                diagnostic.append("\nTransporte UCH que respondeu: ")
-                        .append("sessão OBD2 reaproveitada 8226F1 • ")
-                        .append(ident.describe());
-                uchDiagnostic = diagnostic.toString();
-                return reused;
-            }
         } catch (IOException e) {
-            if (!connected || (e.getMessage() != null
-                    && e.getMessage().startsWith("UCH incompatível"))) {
-                throw e;
-            }
-            diagnostic.append("\n- UCH sessão OBD2 reaproveitada: ")
-                    .append(e.getMessage());
+            uchDiagnostic = diagnostic.toString();
+            throw e;
         }
-        for (String variant : order) {
-            boolean fast = variant.startsWith("KWP_FAST");
-            String label = "UCH K-line KWP2000 "
-                    + (fast ? "rápido AT SP 5 " : "lento AT SP 4 ")
-                    + "8226F1";
-            String identResponse;
-            try {
-                identResponse = identifyRenaultKwp("26", variant,
-                    label, attempts, diagnostic,
-                    (response, attemptLabel) -> {
-                        attempts.append(attemptLabel).append(" 2180=")
-                                .append(oneLine(response)).append("; ");
-                        diagnostic.append("\n- ").append(attemptLabel)
-                                .append(" 2180 <= ")
-                                .append(oneLine(response));
-                        UchCatalog.Identification ident =
-                                UchCatalog.parseIdentification(response);
-                        if (ident == null) return null;
-                        if (!ident.matches()) {
-                            uchDiagnostic = diagnostic.toString();
-                            throw new IOException("UCH incompatível: "
-                                    + ident.describe() + " fornecedor "
-                                    + ident.supplier + " software "
-                                    + ident.software + " versão "
-                                    + ident.version + ".");
-                        }
-                        return response;
-                    });
-            } catch (IOException e) {
-                if (!connected || (e.getMessage() != null
-                        && e.getMessage().startsWith(
-                                "UCH incompatível"))) {
-                    throw e;
-                }
-                // Nao encerrar sem tentar a outra variante: em
-                // especial fast init, mesmo sem desligar keyword check.
-                attempts.append(label).append("=")
-                        .append(e.getMessage()).append("; ");
-                diagnostic.append("\n- ").append(label).append(": ")
-                        .append(e.getMessage());
-                identResponse = null;
-            }
-            if (identResponse != null) {
-                UchCatalog.Identification ident =
-                        UchCatalog.parseIdentification(identResponse);
-                uchTransport = variant;
-                uchHeader = "8226F1";
-                currentAdapterMode = "UCH:" + variant;
-                diagnostic.append("\nTransporte UCH que respondeu: ")
-                        .append(label).append(" • ")
-                        .append(ident.describe());
-                uchDiagnostic = diagnostic.toString();
-                logger.log("Transporte UCH validado: " + label
-                        + " • " + ident.describe());
-                return identResponse;
-            }
-            if (connected) sleepChecked(500);
+        if (identResponse != null) {
+            UchCatalog.Identification ident =
+                    UchCatalog.parseIdentification(identResponse);
+            uchTransport = "KWP_FAST_DYN";
+            uchHeader = "8126F1";
+            currentAdapterMode = "UCH:" + uchTransport;
+            diagnostic.append("\nTransporte UCH que respondeu: ")
+                    .append("sequencia exata ATSP5 8126F1 • ")
+                    .append(ident.describe());
+            uchDiagnostic = diagnostic.toString();
+            logger.log("Transporte UCH validado: sequencia exata"
+                    + " ATSP5 8126F1 • " + ident.describe());
+            return identResponse;
         }
         diagnostic.append("\nTransporte UCH que respondeu: nenhum");
         uchDiagnostic = diagnostic.toString();
@@ -1307,127 +1069,83 @@ public final class Elm327Client {
     }
 
     /**
-     * Identificacao Renault KWP somente leitura. Inicializa pelo
-     * endereco certo (AT IIA) e pede a identificacao; se nao
-     * identificar, reinicializa barramento/adaptador e abre a
-     * sessao primeiro numa inicializacao limpa, repetindo a
-     * identificacao depois (ver identifyWithCleanSessionRetry).
-     * Nao envia StartCommunication 81 manual: AT SI/AT FI do
-     * ELM327 ja fazem o start communication; no clone sem AT FI,
-     * o proprio pedido de identificacao dispara o fast init.
+     * Inicializacao exata K-line: ATPC e espera de ~5 s antes da
+     * nova inicializacao, formatacao, configuracao exata antes do
+     * primeiro pedido (ATH1, ATSH81<alvo>F1, ATWM81<alvo>F13E,
+     * ATIB10, ATSTFF, ATSP5, ATIIA<alvo>) e ATFI. Se ATFI
+     * responder "?" nesta conexao, marca e nao repete ATFI nesta
+     * conexao: o primeiro pedido inicia o barramento.
      */
-    private <T> T identifyRenaultKwp(String address, String transport,
-                                     String label,
-                                     StringBuilder attempts,
-                                     StringBuilder diagnostic,
-                                     KwpIdentification<T> checker)
-            throws IOException {
-        // initializeRenaultKwp ja reinicializa barramento/adaptador
-        // (cleanKwpReset) a cada inicializacao, inclusive a limpa.
-        return identifyWithCleanSessionRetry(label, attempts,
-                diagnostic, checker, false, false,
-                () -> initializeRenaultKwp(address, transport, label,
-                        attempts, diagnostic),
-                (request, timeoutMs) -> kwpRequest(address, request,
-                        timeoutMs, label, attempts, diagnostic));
-    }
-
-    /**
-     * Sequencia espacada DDT4All/PyRen: AT H1, AT AL, AT KW0,
-     * AT SH 82 <alvo> F1, AT SW 96, AT WM 81 <alvo> F1 3E,
-     * AT IB 10, AT ST FF, AT AT 0; depois slow
-     * AT SP 4/AT IIA <alvo>/AT SI ou fast
-     * AT SP 5/AT IIA <alvo>/AT FI; por fim AT AT 1. Diagnostico
-     * completo; tentativas so com falha/init/2180. Slow sem
-     * BUS INIT OK falha para fast; AT FI recusado continua para o
-     * 2180 direto disparar a inicializacao.
-     */
-    private boolean initializeRenaultKwp(String address,
-                                         String transport,
-                                         String label,
-                                         StringBuilder attempts,
-                                         StringBuilder diagnostic)
+    private boolean initializeExactKwp(String address, String label,
+            StringBuilder attempts, StringBuilder diagnostic)
             throws IOException {
         cleanKwpReset(label, attempts, diagnostic);
         diagnosticAdapterFormatting(label, attempts, diagnostic);
-        for (String cmd : ElmTransport.renaultKwpSetupCommands(address)) {
-            diagnosticAdapterCommand(cmd, ElmTransport.compactAtCommand(cmd).startsWith("ATSH"),
-                    label, attempts, diagnostic);
-            if (ElmTransport.compactAtCommand(cmd).startsWith("ATSH")) {
-                currentKwpAddress = address;
-                currentKwpHeader = ElmTransport.kwpHeader(address,
-                        "2180");
+        for (String cmd
+                : ElmTransport.renaultKwpExactSetupCommands(address)) {
+            String response = rawCommand(cmd, 5000);
+            rememberRefused(cmd, response);
+            diagnostic.append("\n- ").append(label).append(" ")
+                    .append(cmd).append(" <= ")
+                    .append(oneLine(response));
+            if (ElmTransport.isAdapterRefusal(response)) {
+                attempts.append(label).append(" ").append(cmd)
+                        .append("=").append(oneLine(response))
+                        .append("; ");
             }
         }
-        boolean fast = transport.startsWith("KWP_FAST");
-        String[] initCommands = fast
-                ? ElmTransport.renaultKwpFastInitCommands(address)
-                : ElmTransport.renaultKwpSlowInitCommands(address);
-        for (int i = 0; i < initCommands.length - 1; i++) {
-            String cmd = initCommands[i];
-            diagnosticAdapterCommand(cmd, ElmTransport.compactAtCommand(cmd).startsWith("ATSP"),
-                    label, attempts, diagnostic);
-        }
-        String initCommand = initCommands[initCommands.length - 1];
-        boolean initUnsupported = fast
-                ? fastInitUnsupported : slowInitUnsupported;
-        if (initUnsupported) {
-            attempts.append(label).append(" ").append(initCommand)
-                    .append("=sem suporte; ");
-            diagnostic.append("\n- ").append(label).append(" ")
-                    .append(initCommand)
-                    .append(" <= sem suporte neste adaptador; "
-                            + "pedido direto");
-        } else {
-            String init = rawCommand(initCommand,
-                    fast ? 10000 : 15000);
-            attempts.append(label).append(" ").append(initCommand)
-                    .append("=").append(oneLine(init)).append("; ");
-            diagnostic.append("\n- ").append(label).append(" ")
-                    .append(initCommand).append(" <= ")
-                    .append(oneLine(init));
-            if (ElmTransport.isAdapterRefusal(init)) {
-                if (fast) fastInitUnsupported = true;
-                else slowInitUnsupported = true;
-                logger.log(label + " " + initCommand
-                        + " recusado pelo clone; "
-                        + "2180 direto dispara inicialização");
-            } else if (!ElmTransport.isBusInitOk(init)) {
-                logger.log(label + " " + initCommand
-                        + " sem BUS INIT OK: " + oneLine(init)
-                        + "; tentando 2180 direto");
-            }
-        }
-        diagnosticAdapterCommand("AT AT 1", false, label, attempts,
-                diagnostic);
+        currentKwpAddress = address;
+        currentKwpHeader = ElmTransport.renaultKwpExactHeader(address);
         currentAdapterMode = "";
+        if (fastInitUnsupported) {
+            diagnostic.append("\n- ").append(label)
+                    .append(" ATFI recusado antes nesta conexao;"
+                            + " nao repetir: primeiro pedido inicia"
+                            + " o barramento");
+            logger.log(label + " ATFI recusado antes nesta conexao;"
+                    + " nao repetir, primeiro pedido inicia"
+                    + " o barramento");
+            return true;
+        }
+        String init = rawCommand("ATFI", 15000);
+        attempts.append(label).append(" ATFI=")
+                .append(oneLine(init)).append("; ");
+        diagnostic.append("\n- ").append(label).append(" ATFI <= ")
+                .append(oneLine(init));
+        if (ElmTransport.isAdapterRefusal(init)) {
+            fastInitUnsupported = true;
+            logger.log(label + " ATFI recusado (?); nao repetir"
+                    + " ATFI nesta conexao: primeiro pedido inicia"
+                    + " o barramento");
+            diagnostic.append("\n- ").append(label)
+                    .append(" ATFI recusado; nao repetir nesta"
+                            + " conexao: primeiro pedido inicia"
+                            + " o barramento");
+        } else if (ElmTransport.isBusInitOk(init)) {
+            logger.log(label + " BUS INIT OK; 10C0 depois 2180"
+                    + " na mesma sessao, sem ATPC entre");
+        } else {
+            logger.log(label + " ATFI sem BUS INIT OK: "
+                    + oneLine(init)
+                    + "; primeiro pedido tenta iniciar o barramento");
+        }
         return true;
     }
 
     /**
-     * Comando AT da sequencia Renault: completo no diagnostico,
-     * curto nas tentativas (so falha/retry entra). Clone que
-     * recusa ou interpreta errado recebe a outra forma
-     * (espacada/compacta). ATKW0 tenta as quatro variantes;
-     * se nenhuma aplicar, registra e continua a inicializacao.
+     * Comando AT de formatacao/cabecalho: completo no
+     * diagnostico, curto nas tentativas (so falha/retry entra).
+     * Clone que recusa recebe a outra forma (espacada/compacta)
+     * uma vez, exceto ATFI, que nunca e repetido nesta conexao
+     * depois de recusado.
      */
     private String diagnosticAdapterCommand(String cmd, boolean required,
                                             String label,
                                             StringBuilder attempts,
                                             StringBuilder diagnostic)
             throws IOException {
-        if (ElmTransport.isKeywordOffCommand(cmd)
-                && keywordOffUnsupported) {
-            attempts.append(label)
-                    .append(" keyword check não desligado; ");
-            diagnostic.append("\n- ").append(label)
-                    .append(" keyword check não desligado; "
-                            + "continuando inicialização");
-            return "1:-- 2:--";
-        }
         if (refusedAdapterCommands.contains(
-                cmd.trim().toUpperCase(java.util.Locale.US))
-                && !ElmTransport.isKeywordOffCommand(cmd)) {
+                cmd.trim().toUpperCase(java.util.Locale.US))) {
             diagnostic.append("\n- ").append(label).append(" ")
                     .append(cmd).append(" <= recusado antes; nao repetir");
             if (required) {
@@ -1441,9 +1159,6 @@ public final class Elm327Client {
         diagnostic.append("\n- ").append(label).append(" ")
                 .append(cmd).append(" <= ").append(oneLine(response));
         if (ElmTransport.isStaleBusResponse(response)) {
-            // CAN ERROR/SEARCHING/NO DATA nao e resposta semantica
-            // de AT SP/AT SH/AT IIA: drena o atraso e repete o AT
-            // uma vez, sem falso "sem suporte".
             attempts.append(label).append(" ").append(cmd).append("=")
                     .append(oneLine(response)).append("; ");
             drainPendingAdapterResponses(label + " após " + cmd,
@@ -1462,37 +1177,13 @@ public final class Elm327Client {
                 return response;
             }
         }
-        if (ElmTransport.isKeywordOffCommand(cmd)) {
-            if (ElmTransport.isAdapterOk(response)) return response;
-            if (!keywordOffUnsupported) {
-                for (String variant : ElmTransport.keywordOffCommands()) {
-                    if (variant.equals(cmd)) continue;
-                    response = rawCommand(variant, 5000);
-                    diagnostic.append("\n- ").append(label).append(" ")
-                            .append(variant).append(" retry <= ")
-                            .append(oneLine(response));
-                    if (ElmTransport.isAdapterOk(response)) return response;
-                }
-                keywordOffUnsupported = true;
-            }
-            attempts.append(label)
-                    .append(" keyword check não desligado; ");
-            diagnostic.append("\n- ").append(label)
-                    .append(" keyword check não desligado; "
-                            + "continuando inicialização");
-            logger.log(label + " keyword check não desligado; "
-                    + "continuando AT SI/AT FI/2180");
-            return response;
-        }
-        if (ElmTransport.isKeywordQueryResponse(response)
-                || ElmTransport.isAdapterRefusal(response)) {
+        if (ElmTransport.isAdapterRefusal(response)
+                && !"ATFI".equals(ElmTransport.compactAtCommand(cmd))) {
             attempts.append(label).append(" ").append(cmd).append("=")
                     .append(oneLine(response)).append("; ");
-            String retry = ElmTransport.isKeywordQueryResponse(response)
-                    ? ElmTransport.spacedAtCommand(cmd)
-                    : (cmd.contains(" ")
-                            ? ElmTransport.compactAtCommand(cmd)
-                            : ElmTransport.spacedAtCommand(cmd));
+            String retry = cmd.contains(" ")
+                    ? ElmTransport.compactAtCommand(cmd)
+                    : ElmTransport.spacedAtCommand(cmd);
             response = rawCommand(retry, 5000);
             diagnostic.append("\n- ").append(label).append(" ")
                     .append(retry).append(" retry <= ")
@@ -1518,10 +1209,10 @@ public final class Elm327Client {
     }
 
     /**
-     * Fecha o protocolo anterior entre variantes KWP: ATPC e,
-     * se o clone recusar, ATWS (warm start) quando suportado.
-     * Depois drena prompt/respostas pendentes e espera o
-     * barramento voltar ao repouso antes de reconfigurar.
+     * Fecha o protocolo anterior: ATPC e, se o clone recusar,
+     * ATWS (warm start) quando suportado. Depois drena
+     * prompt/respostas pendentes e espera ~5 s apos o ATPC
+     * antes de nova inicializacao.
      */
     private void cleanKwpReset(String label, StringBuilder attempts,
                                StringBuilder diagnostic)
@@ -1552,7 +1243,12 @@ public final class Elm327Client {
         currentAdapterMode = "";
         currentKwpAddress = "";
         currentKwpHeader = "";
-        sleepChecked(300);
+        diagnostic.append("\n- ").append(label)
+                .append(" espera ~5s apos ATPC antes de nova"
+                        + " inicializacao");
+        logger.log(label + " espera ~5s apos ATPC antes de nova"
+                + " inicializacao");
+        sleepChecked(5000);
     }
 
     /**
@@ -1762,15 +1458,16 @@ public final class Elm327Client {
     }
 
     /**
-     * Identifica a V42 somente por leitura. A definicao enviada diz
-     * CAN 7E0/7E8, mas o diagnostico real deste Sandero mostrou
-     * ATDPN A5 (ISO14230-4 KWP fast init) e CAN ERROR: a central
-     * pode estar em K-line. Sequencia Renault KWP somente
-     * leitura: setup DDT/PyRen espacado, slow AT SP 4/AT IIA 7A/AT SI,
-     * depois fast AT SP 5/AT IIA 7A/AT FI ou 2180 direto; CAN e fallback.
-     * Transporte ja validado vem primeiro. Atuador/sensor
-     * proprietario so e liberado se 6180 decodificar e bater com
-     * V42_2A Vdiag 04/06, PIV, software 002A e versao aceita.
+     * Identifica a V42 somente por leitura. A definicao e CAN
+     * (7E0/7E8), mas a conexao real deste Sandero e K-line
+     * (ATDPN A5, CAN ERROR): usa a sequencia exata K-line
+     * (configuracao 817AF1, ATFI se nao recusado, 10C0 depois
+     * 2180 na mesma sessao) e compara o 6180 lido com o
+     * AutoIdent da definicao CAN. Sem correspondencia do
+     * AutoIdent, atuadores ficam bloqueados. CAN so e tentado
+     * como fallback quando a conexao nao e K-line conhecida e
+     * nenhum 6180 foi lido; incompatibilidade nunca cai para
+     * outro transporte para liberar atuador.
      */
     private DdtDefinition.EcuIdentification identifyV42(
             DdtDefinition definition,
@@ -1779,20 +1476,52 @@ public final class Elm327Client {
         if (definition == null || identificationRequest == null) {
             throw new IOException("Identificação indisponível.");
         }
-        identificationSignatures.clear();
         StringBuilder attempts = new StringBuilder();
         StringBuilder diagnostic = new StringBuilder(
-                "Tentativas V42 (sequência Renault KWP, somente "
-                        + "leitura 2180/10C0):");
+                "Tentativas V42 (sequencia exata K-line, somente "
+                        + "leitura 10C0 depois 2180):");
+        diagnostic.append("\n- Definicao V42 protocolo ")
+                .append(definition.protocol)
+                .append("; AutoIdent esperado: ")
+                .append(definition.autoIdent);
         v42Header = "";
-        boolean kwpKnown0 = ElmTransport.isKwpFastProtocolNumber(
+        boolean kwpKnown = ElmTransport.isKwpFastProtocolNumber(
                 lastProtocolNumber)
                 || "ATSP5".equals(obdTransport)
                 || "ATSP4".equals(obdTransport)
                 || ElmTransport.isKwpTransport(v42Transport);
-        if (!kwpKnown0) {
-            // Alternativa CAN 7E0/7E8 (projeto v02): somente
-            // leitura 2180; sem 6180 compativel nao aciona nada.
+        DdtDefinition.EcuIdentification ident;
+        try {
+            ident = identifyExactKwp("7A", "Motor", attempts,
+                    diagnostic, (response, attemptLabel) ->
+                            checkedIdentification(definition, response,
+                                    attemptLabel, attempts, diagnostic));
+        } catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().startsWith(
+                    "Central incompatível")) {
+                v42Transport = "";
+                v42Header = "";
+                currentAdapterMode = "";
+            }
+            transportDiagnostic = diagnostic.toString();
+            throw e;
+        }
+        if (ident != null) {
+            v42Transport = "KWP_FAST_DYN";
+            v42Address = "7A";
+            v42Header = "817AF1";
+            currentAdapterMode = "V42:" + v42Transport;
+            diagnostic.append("\nTransporte V42 que respondeu: ")
+                    .append("sequencia exata ATSP5 817AF1 • ")
+                    .append(ident.describe());
+            transportDiagnostic = diagnostic.toString();
+            logger.log("Transporte V42 validado: sequencia exata"
+                    + " ATSP5 817AF1 • " + ident.describe());
+            return ident;
+        }
+        if (!kwpKnown && connected) {
+            // Fallback CAN 7E0/7E8 somente sem K-line conhecido e
+            // sem 6180 lido; AutoIdent continua obrigatorio.
             try {
                 DdtDefinition.EcuIdentification canIdent =
                         identifyV42CanZip(definition,
@@ -1813,130 +1542,15 @@ public final class Elm327Client {
                 if (!connected || (e.getMessage() != null
                         && e.getMessage().startsWith(
                                 "Central incompatível"))) {
+                    v42Transport = "";
+                    transportDiagnostic = diagnostic.toString();
                     throw e;
                 }
                 diagnostic.append("\n- CAN 7E0/7E8: ")
                         .append(e.getMessage());
             }
-            if (connected) sleepChecked(300);
         }
-        boolean kwpKnown = ElmTransport.isKwpFastProtocolNumber(
-                lastProtocolNumber)
-                || "ATSP5".equals(obdTransport)
-                || "ATSP4".equals(obdTransport)
-                || ElmTransport.isKwpTransport(v42Transport);
-        for (boolean[] variant : new boolean[][]{{true, false},
-                {false, false}, {true, true}, {false, true}}) {
-            boolean fast = variant[0];
-            boolean withIia = variant[1];
-            try {
-                DdtDefinition.EcuIdentification moduleIdent =
-                        identifyRenaultKwpModule("7A", fast, withIia,
-                                "Motor", attempts, diagnostic,
-                                (response, attemptLabel) ->
-                                        checkedIdentification(
-                                                definition, response,
-                                                attemptLabel, attempts,
-                                                diagnostic));
-                if (moduleIdent != null) {
-                    v42Transport = fast ? "KWP_FAST_DYN"
-                            : "KWP_SLOW_DYN";
-                    v42Address = "7A";
-                    v42Header = "827AF1";
-                    currentAdapterMode = "V42:" + v42Transport;
-                    diagnostic.append(
-                            "\nTransporte V42 que respondeu: ")
-                            .append("Renault KWP ")
-                            .append(fast ? "fast" : "5baud")
-                            .append(" 827AF1 • ")
-                            .append(moduleIdent.describe());
-                    transportDiagnostic = diagnostic.toString();
-                    return moduleIdent;
-                }
-            } catch (IOException e) {
-                if (!connected || (e.getMessage() != null
-                        && e.getMessage().startsWith(
-                                "Central incompatível"))) {
-                    throw e;
-                }
-                diagnostic.append("\n- Motor Renault KWP ")
-                        .append(fast ? "fast" : "5baud")
-                        .append(": ").append(e.getMessage());
-            }
-            if (connected) sleepChecked(300);
-        }
-        try {
-            DdtDefinition.EcuIdentification reused =
-                    identifyRenaultKwpReusingObd("7A",
-                            "K-line KWP2000", attempts, diagnostic,
-                            (response, attemptLabel) ->
-                                    checkedIdentification(definition,
-                                            response, attemptLabel,
-                                            attempts, diagnostic));
-            if (reused != null) {
-                v42Transport = "ATSP4".equals(obdTransport)
-                        ? "KWP_SLOW_DYN" : "KWP_FAST_DYN";
-                v42Address = "7A";
-                v42Header = "827AF1";
-                currentAdapterMode = "V42:" + v42Transport;
-                diagnostic.append("\nTransporte V42 que respondeu: ")
-                        .append("sessão OBD2 reaproveitada 827AF1 • ")
-                        .append(reused.describe());
-                transportDiagnostic = diagnostic.toString();
-                return reused;
-            }
-        } catch (IOException e) {
-            if (!connected || (e.getMessage() != null
-                    && e.getMessage().startsWith(
-                            "Central incompatível"))) {
-                throw e;
-            }
-            diagnostic.append("\n- V42 sessão OBD2 reaproveitada: ")
-                    .append(e.getMessage());
-        }
-        for (String transport : ElmTransport.v42TransportOrder(
-                v42Transport, kwpKnown)) {
-            String label = ElmTransport.v42TransportLabel(transport);
-            logger.log("Identificacao V42 tentando " + label);
-            DdtDefinition.EcuIdentification ident;
-            try {
-                if ("CAN".equals(transport)) {
-                    ident = identifyV42Can(definition,
-                            identificationRequest, attempts, diagnostic);
-                } else {
-                    ident = identifyV42Kwp(definition,
-                            identificationRequest, transport,
-                            attempts, diagnostic);
-                }
-            } catch (IOException e) {
-                if (!connected) throw e;
-                if (e.getMessage() != null && e.getMessage()
-                        .startsWith("Central incompatível")) {
-                    throw e;
-                }
-                attempts.append(label).append("=")
-                        .append(e.getMessage()).append("; ");
-                diagnostic.append("\n- ").append(label).append(": ")
-                        .append(e.getMessage());
-                ident = null;
-            }
-            if (ident != null) {
-                v42Transport = transport;
-                if (v42Header.isEmpty()) {
-                    v42Header = ElmTransport.v42TransportHeader(
-                            transport);
-                }
-                currentAdapterMode = "V42:" + transport;
-                diagnostic.append("\nTransporte V42 que respondeu: ")
-                        .append(label).append(" • ")
-                        .append(ident.describe());
-                transportDiagnostic = diagnostic.toString();
-                logger.log("Transporte V42 validado: " + label
-                        + " • " + ident.describe());
-                return ident;
-            }
-            if (connected) sleepChecked(300);
-        }
+        v42Transport = "";
         diagnostic.append("\nTransporte V42 que respondeu: nenhum");
         transportDiagnostic = diagnostic.toString();
         throw new IOException(finalKwpFailure("central", attempts));
@@ -1958,67 +1572,44 @@ public final class Elm327Client {
         DdtDefinition.EcuIdentification ident =
                 DdtDefinition.parseIdentification(response,
                         expectedAddress);
-        attempts.append(label).append(" 2180=")
-                .append(oneLine(response)).append("; ");
-        diagnostic.append("\n- ").append(label).append(" 2180 <= ")
+        if (!attempts.toString().contains("2180="
+                + oneLine(response))) {
+            attempts.append(label).append(" 2180=")
+                    .append(oneLine(response)).append("; ");
+        }
+        diagnostic.append("\n- ").append(label)
+                .append(" ATH1 2180 resposta completa <= ")
                 .append(oneLine(response));
-        if (ident == null) return null;
+        if (ident == null) {
+            diagnostic.append("\n- ").append(label)
+                    .append(" AutoIdent: 6180 nao decodificou;"
+                            + " atuadores bloqueados");
+            return null;
+        }
+        boolean matches = definition.identificationMatches(ident);
+        diagnostic.append("\n- ").append(label)
+                .append(" AutoIdent definicao (protocolo ")
+                .append(definition.protocol).append("): ")
+                .append(definition.autoIdent)
+                .append("; 6180 lido: ").append(ident.describe())
+                .append("; correspondencia: ")
+                .append(matches ? "sim" : "nao")
+                .append(matches ? "" : "; atuadores bloqueados");
+        logger.log("AutoIdent definicao " + definition.protocol
+                + " " + definition.autoIdent + " x 6180 lido "
+                + ident.describe() + ": "
+                + (matches ? "correspondencia"
+                        : "sem correspondencia; atuadores bloqueados"));
+        if (!matches) {
+            throw new IOException("Central incompatível: "
+                    + ident.describe()
+                    + " nao corresponde ao AutoIdent da definicao "
+                    + definition.protocol + " " + definition.autoIdent
+                    + ". Atuadores bloqueados.");
+        }
         logger.log("ECU identificada (somente leitura): "
                 + ident.describe());
-        if (!definition.identificationMatches(ident)) {
-            throw new IOException("Central incompatível: "
-                    + ident.describe() + ".");
-        }
         return ident;
-    }
-
-    private DdtDefinition.EcuIdentification identifyV42Can(
-            DdtDefinition definition,
-            DdtDefinition.RequestDef identificationRequest,
-            StringBuilder attempts, StringBuilder diagnostic)
-            throws IOException {
-        // Sem TesterPresent antes da identificacao: 3E01/3E00 so
-        // depois que uma sessao responder.
-        String[] modes = {"filtro 7E8", "sem filtro",
-                "sessão de leitura"};
-        for (int mode = 0; mode < modes.length; mode++) {
-            configureDdtTransport(definition, mode == 0, mode == 0);
-            boolean sessionOpened = false;
-            try {
-                if (mode == 2) {
-                    String session = rawCommand("10C0", 8000);
-                    attempts.append("CAN 10C0=").append(oneLine(session))
-                            .append("; ");
-                    diagnostic.append("\n- CAN sessão 10C0 <= ")
-                            .append(oneLine(session));
-                    sessionOpened = normalizeHex(session).contains("50C0");
-                    if (!sessionOpened) continue;
-                }
-                String response = rawCommand(
-                        identificationRequest.sentBytes, 10000);
-                DdtDefinition.EcuIdentification ident =
-                        checkedIdentification(definition, response,
-                                "CAN " + modes[mode], attempts,
-                                diagnostic);
-                if (ident != null) return ident;
-                // CAN ERROR prova que nao ha barramento CAN util
-                // aqui; nao repetir variacoes CAN, ir para K-line.
-                if (ElmTransport.isCanError(response)) break;
-            } finally {
-                if (sessionOpened && connected) {
-                    try {
-                        String back = rawCommand("1081", 5000);
-                        logger.log("Sessao padrao apos identificacao: "
-                                + oneLine(back));
-                    } catch (Exception e) {
-                        logger.log("Volta a sessao padrao falhou: "
-                                + e.getMessage());
-                    }
-                }
-            }
-            if (mode + 1 < modes.length) sleepChecked(250);
-        }
-        return null;
     }
 
     /**
@@ -2048,31 +1639,6 @@ public final class Elm327Client {
                 identificationRequest.sentBytes, 10000);
         return checkedIdentification(definition, response,
                 "CAN 7E0/7E8", attempts, diagnostic);
-    }
-
-    private DdtDefinition.EcuIdentification identifyV42Kwp(
-            DdtDefinition definition,
-            DdtDefinition.RequestDef identificationRequest,
-            String transport, StringBuilder attempts,
-            StringBuilder diagnostic) throws IOException {
-        String address = definition.functionalAddress == null
-                ? "" : definition.functionalAddress
-                        .toUpperCase(java.util.Locale.US).trim();
-        if (!address.matches("[0-9A-F]{2}")) address = "7A";
-        String header = ElmTransport.kwpHeader(address);
-        boolean fast = transport.startsWith("KWP_FAST");
-        String label = "K-line KWP2000 "
-                + (fast ? "rápido AT SP 5 " : "lento AT SP 4 ") + header;
-        DdtDefinition.EcuIdentification ident = identifyRenaultKwp(
-                address, transport, label, attempts, diagnostic,
-                (response, attemptLabel) -> checkedIdentification(
-                        definition, response, attemptLabel, attempts,
-                        diagnostic));
-        if (ident != null) {
-            v42Address = address;
-            v42Header = header;
-        }
-        return ident;
     }
 
     private void configureDdtTransport(DdtDefinition d) throws IOException {
@@ -2129,21 +1695,22 @@ public final class Elm327Client {
     /**
      * Envia comando AT de configuracao do adaptador. Recusa real
      * (?/UNKNOWN) de comando obrigatorio vira "adaptador sem
-     * suporte". CAN ERROR/SEARCHING/NO DATA e resposta de
+     * suporte"; a outra forma (espacada/compacta) e tentada uma
+     * vez, exceto ATFI, nunca repetido nesta conexao depois de
+     * recusado. CAN ERROR/SEARCHING/NO DATA e resposta de
      * barramento atrasada: drena, repete o AT uma vez e, se
      * persistir, registra e continua sem chamar de sem suporte.
      */
     private String adapterCommand(String cmd, boolean required)
             throws IOException {
-        if (ElmTransport.isKeywordOffCommand(cmd)
-                && keywordOffUnsupported) {
-            logger.log("keyword check não desligado; "
-                    + "continuando inicialização");
-            return "1:-- 2:--";
+        if ("ATFI".equals(ElmTransport.compactAtCommand(cmd))
+                && fastInitUnsupported) {
+            logger.log("ATFI recusado antes nesta conexao;"
+                    + " nao repetir");
+            return "?";
         }
         if (refusedAdapterCommands.contains(
-                cmd.trim().toUpperCase(java.util.Locale.US))
-                && !ElmTransport.isKeywordOffCommand(cmd)) {
+                cmd.trim().toUpperCase(java.util.Locale.US))) {
             if (required) {
                 throw new IOException("Adaptador nao aplica " + cmd
                         + " (recusado antes nesta conexao).");
@@ -2166,30 +1733,11 @@ public final class Elm327Client {
                 return response;
             }
         }
-        if (ElmTransport.isKeywordOffCommand(cmd)) {
-            if (ElmTransport.isAdapterOk(response)) return response;
-            if (!keywordOffUnsupported) {
-                for (String variant : ElmTransport.keywordOffCommands()) {
-                    if (variant.equals(cmd)) continue;
-                    response = rawCommand(variant, 5000);
-                    logger.log(variant + " <= " + oneLine(response));
-                    if (ElmTransport.isAdapterOk(response)) return response;
-                }
-                keywordOffUnsupported = true;
-            }
-            logger.log("keyword check não desligado; "
-                    + "continuando inicialização");
-            return response;
-        }
-        if (ElmTransport.isKeywordQueryResponse(response)
-                || ElmTransport.isAdapterRefusal(response)) {
-            // Recusa de outra forma tenta a forma alternativa
-            // (espacada/compacta) uma vez.
-            String retry = ElmTransport.isKeywordQueryResponse(response)
-                    ? ElmTransport.spacedAtCommand(cmd)
-                    : (cmd.contains(" ")
-                            ? ElmTransport.compactAtCommand(cmd)
-                            : ElmTransport.spacedAtCommand(cmd));
+        if (ElmTransport.isAdapterRefusal(response)
+                && !"ATFI".equals(ElmTransport.compactAtCommand(cmd))) {
+            String retry = cmd.contains(" ")
+                    ? ElmTransport.compactAtCommand(cmd)
+                    : ElmTransport.spacedAtCommand(cmd);
             logger.log(cmd + " <= " + oneLine(response)
                     + "; repetindo como " + retry);
             response = rawCommand(retry, 5000);
@@ -2199,8 +1747,7 @@ public final class Elm327Client {
             throw new IOException("Adaptador não aplicou " + cmd
                     + ": " + oneLine(response) + ".");
         }
-        if (ElmTransport.isAdapterRefusal(response)
-                || ElmTransport.isKeywordQueryResponse(response)) {
+        if (ElmTransport.isAdapterRefusal(response)) {
             logger.log("Comando opcional não aplicado pelo adaptador: "
                     + cmd + " <= " + oneLine(response));
         }
@@ -2419,10 +1966,7 @@ public final class Elm327Client {
             if (r != null) return r;
             r = tryObdTransport("ATSP5", "", request, diagnostic);
             if (r != null) return r;
-            r = tryObdTransport("ATSP4", "827AF1",
-                    request, diagnostic);
-            if (r != null) return r;
-            r = tryObdTransport("ATSP5", "827AF1",
+            r = tryObdTransport("ATSP5", "817AF1",
                     request, diagnostic);
             if (r != null) return r;
             r = tryObdTransport("ATSP3", "686AF1",
@@ -2431,12 +1975,11 @@ public final class Elm327Client {
             obdDetectionFailed = true;
             return "NO DATA";
         }
-        // 4) Sem pista: automatico, CAN, KWP rapido/lento, ISO 9141.
+        // 4) Sem pista: automatico, CAN, KWP exato, ISO 9141.
         String[][] order = {
                 {"ATSP0", ""},
                 {"ATSP6", ""},
-                {"ATSP4", "827AF1"},
-                {"ATSP5", "827AF1"},
+                {"ATSP5", "817AF1"},
                 {"ATSP3", "686AF1"}};
         String last = "NO DATA";
         for (String[] item : order) {
@@ -2490,19 +2033,16 @@ public final class Elm327Client {
             boolean proprietary = header.matches("8[0-9A-F][0-9A-F]{2}F1");
             if (proprietary) {
                 String address = header.substring(2, 4);
-                String transport = fast ? "KWP_FAST_DYN" : "KWP_SLOW_DYN";
                 StringBuilder attempts = new StringBuilder();
-                if (!initializeRenaultKwp(address, transport, label,
-                        attempts, diagnostic)) {
-                    return null;
-                }
+                initializeExactKwp(address, label, attempts,
+                        diagnostic);
                 String response = kwpRequest(address, request, 10000,
                         label, attempts, diagnostic);
                 diagnostic.append("\n- ").append(label).append(" ")
                         .append(request).append(" <= ")
                         .append(oneLine(response));
                 if (ElmTransport.isUsableResponse(response, expected)) {
-                    obdTransport = protocol;
+                    obdTransport = "ATSP5";
                     obdHeader = ElmTransport.kwpHeader(address,
                             request);
                     obdDetectionFailed = false;
@@ -2514,17 +2054,16 @@ public final class Elm327Client {
             }
             // OBD2 padrao KWP/ISO 9141: endereco funcional de
             // inicializacao 33, sem StartCommunication manual.
-            // Clone sem AT FI: fast cai para o pedido direto, sem
-            // AT SI em protocolo rapido; slow usa AT SI e, se
+            // Clone sem ATFI: fast cai para o pedido direto, sem
+            // repetir ATFI nesta conexao; slow usa AT SI e, se
             // falhar, pedido direto uma vez.
             String[] methods = fast
-                    ? new String[]{"AT FI", "direto"}
+                    ? new String[]{"ATFI", "direto"}
                     : new String[]{"AT SI", "direto"};
             for (String method : methods) {
                 adapterCommand("ATPC", false);
                 drainPendingAdapterResponses(label, null, diagnostic);
                 adapterFormatting(false);
-                adapterCommand("AT KW0", true);
                 if (!header.isEmpty()) {
                     adapterCommand(ElmTransport.spacedAtCommand(
                             "ATSH" + header), true);
