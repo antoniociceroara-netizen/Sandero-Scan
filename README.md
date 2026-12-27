@@ -4,10 +4,10 @@ Aplicativo Android de diagnóstico para Renault Sandero 2009/10
 1.0 16V D4D, central Valeo V42 e UCH transversal, com adaptador
 ELM327 Bluetooth (`OBDII`).
 
-Versão atual: **3.1.18** (`versionCode` 80). Nome visível:
+Versão atual: **3.1.19** (`versionCode` 81). Nome visível:
 **Sandero Scan**; pacote e assinatura mantidos para atualizar por
 cima da instalação existente. APK da release:
-`sandero-scan-3.1.18.apk`.
+`sandero-scan-3.1.19.apk`.
 
 ## Recursos
 
@@ -47,6 +47,15 @@ em **Actions**, com JDK 17 e Android SDK 34. Sem os Secrets de
 assinatura, gera somente APK de depuração e não publica release;
 com os quatro Secrets configurados, gera o APK assinado e
 publica-o na release `v<versionName>`, somente com o APK anexado.
+
+## Versão 3.1.19
+
+- `versionCode`: 81
+- `versionName`: 3.1.19
+- Gráfico e seção de dados ao vivo exatamente como na prévia
+  da 3.1.17 (título **leitura contínua automática**, só
+  **Parar leitura**/**Retomar leitura** e textos de estado da
+  3.1.17), sem mudar mais nada.
 
 ## Versão 3.1.18
 

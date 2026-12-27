@@ -26,6 +26,8 @@ public final class ChartView extends View {
     private boolean compact;
     private ChartSeries.Series series;
     private String unit = "";
+    private String emptyTitle = "Sem amostras";
+    private String emptySubtitle = "conecte para ler automaticamente";
     private int decimals;
 
     public ChartView(Context context) {
@@ -56,6 +58,12 @@ public final class ChartView extends View {
         invalidate();
     }
 
+    public void setEmptyMessage(String title, String subtitle) {
+        emptyTitle = title == null ? "Sem amostras" : title;
+        emptySubtitle = subtitle == null ? "" : subtitle;
+        invalidate();
+    }
+
     public void setSeries(ChartSeries.Series series, String unit,
                           int decimals) {
         this.series = series;
@@ -76,12 +84,12 @@ public final class ChartView extends View {
         if (width <= 0 || height <= 0) return;
 
         if (series == null || series.isEmpty()) {
-            canvas.drawText("Sem amostras", width / 2f,
+            canvas.drawText(emptyTitle, width / 2f,
                     height / 2f - dp(4), emptyPaint);
             Paint small = new Paint(emptyPaint);
             small.setTextSize(dp(12));
             if (!compact) {
-                canvas.drawText("Atualizar ou iniciar leitura contínua",
+                canvas.drawText(emptySubtitle,
                         width / 2f,
                         height / 2f + dp(18), small);
             }

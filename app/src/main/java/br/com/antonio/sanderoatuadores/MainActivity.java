@@ -118,7 +118,6 @@ public final class MainActivity extends Activity {
     private Button chooseButton;
     private Button disconnectButton;
     private Button diagnosticButton;
-    private Button updateSensorsButton;
     private Button faultsButton;
     private Button clearFaultsButton;
     private TextView faultsView;
@@ -1288,17 +1287,11 @@ public final class MainActivity extends Activity {
     }
     private LinearLayout buildSensorsSection() {
         LinearLayout section = column();
-        sensorStatusView = text("Dados ao vivo • gráfico em todos os sensores", 17, ACCENT, true);
+        sensorStatusView = text("Dados ao vivo • leitura contínua automática", 17, ACCENT, true);
         sensorStatusView.setPadding(0, dp(6), 0, dp(6));
         section.addView(sensorStatusView);
-        LinearLayout buttons = row();
-        updateSensorsButton = primaryButton("Atualizar",
-                v -> readSensorsOnce());
-        buttons.addView(updateSensorsButton, weight());
-        buttons.addView(spacerW(10));
-        liveButton = ghostButton("Leitura contínua", v -> toggleLive());
-        buttons.addView(liveButton, weight());
-        section.addView(buttons);
+        liveButton = primaryButton("Parar leitura", v -> toggleLive());
+        section.addView(liveButton);
         LinearLayout chartCard = card();
         chartCard.addView(text("Gráfico", 17, TEXT, true));
         chartSensorButton = primaryButton(chartSensorLabel(),
@@ -1310,7 +1303,7 @@ public final class MainActivity extends Activity {
         chartView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
         chartCard.addView(chartView);
-        chartStatsView = body("Sem amostras");
+        chartStatsView = body("Sem amostras • conecte para ler automaticamente");
         chartCard.addView(chartStatsView);
         chartCard.addView(body(
                 "Gráfico principal do selecionado • cada cartão "
@@ -1564,6 +1557,13 @@ public final class MainActivity extends Activity {
                 series = ChartSeries.fromObd(sensorSamples, chartPid);
             }
         }
+        chartView.setEmptyMessage(
+                liveRunning ? "Lendo continuamente…"
+                        : elm.isConnected() ? "Leitura pausada"
+                        : "Sem amostras",
+                liveRunning ? "aguardando amostra de " + name
+                        : elm.isConnected() ? "toque em Retomar leitura"
+                        : "conecte para ler automaticamente");
         chartView.setSeries(series, unit, decimals);
         chartView.setContentDescription(chartView.describe(name));
         V42SensorCatalog.Sensor selectedV42 = chartV42
@@ -1576,8 +1576,12 @@ public final class MainActivity extends Activity {
                     + " • estado em texto, sem gráfico numérico");
             chartStatsView.setTextColor(AMBER);
         } else if (series.isEmpty()) {
-            chartStatsView.setText("Sem amostras de " + name
-                    + " • Atualizar ou leitura contínua");
+            chartStatsView.setText(liveRunning
+                    ? "Lendo continuamente • aguardando amostra de " + name
+                    : elm.isConnected()
+                            ? "Leitura pausada • sem amostras de " + name
+                            : "Sem amostras de " + name
+                                    + " • conecte para ler automaticamente");
             chartStatsView.setTextColor(AMBER);
         } else {
             chartStatsView.setText("Atual "
@@ -1636,7 +1640,7 @@ public final class MainActivity extends Activity {
                                    ChartSeries.Series series,
                                    int decimals, String unit) {
         if (series.isEmpty()) {
-            stats.setText("Sem amostras • Atualizar ou leitura contínua");
+            stats.setText(liveRunning ? "Lendo continuamente…" : elm.isConnected() ? "Leitura pausada" : "Sem amostras");
             stats.setTextColor(AMBER);
         } else {
             stats.setText("Atual "
@@ -3480,32 +3484,6 @@ public final class MainActivity extends Activity {
 
     // ================= Sensores =================
 
-    private void readSensorsOnce() {
-        if (liveRunning) {
-            toast("Leitura contínua ligada");
-            return;
-        }
-        if (busy) { toast("Aguardando operação"); return; }
-        if (!requireConnected()) return;
-        busy = true;
-        updateBusyUi();
-        skipV42 = false;
-        io.execute(() -> {
-            try {
-                readSensors();
-                ui.post(() -> {
-                    updateSensorValues();
-                    refreshChart();
-                });
-            } catch (Exception e) {
-                ui.post(() -> toast("Falha: " + e.getMessage()));
-            } finally {
-                busy = false;
-                ui.post(this::updateBusyUi);
-            }
-        });
-    }
-
     private void readFaults() {
         if (liveRunning) { toast("Leitura contínua ligada"); return; }
         if (busy) { toast("Aguardando operação"); return; }
@@ -3661,7 +3639,7 @@ public final class MainActivity extends Activity {
         }
         if (liveButton != null) {
             liveButton.setText(liveRunning
-                    ? "Parar leitura" : "Leitura contínua");
+                    ? "Parar leitura" : "Retomar leitura");
         }
         updateBusyUi();
     }
@@ -3766,7 +3744,7 @@ public final class MainActivity extends Activity {
             csv = DataSnapshot.csv(sensorSamples, sensorV42Samples);
         }
         if (count == 0) {
-            toast("Sem amostras. Atualizar sensores.");
+            toast("Sem amostras ainda.");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_SEND);
@@ -3835,9 +3813,6 @@ public final class MainActivity extends Activity {
         if (disconnectButton != null) disconnectButton.setEnabled(enabled);
         if (terminalSendButton != null) {
             terminalSendButton.setEnabled(enabled && !liveRunning);
-        }
-        if (updateSensorsButton != null) {
-            updateSensorsButton.setEnabled(enabled && !liveRunning);
         }
         if (liveButton != null) liveButton.setEnabled(enabled);
         if (faultsButton != null) {
